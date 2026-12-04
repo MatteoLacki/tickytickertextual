@@ -208,16 +208,18 @@
       #terminal { height: calc(100vh - 48px); }
       #browser-toolbar {
         position: fixed; bottom: 0; left: 0; right: 0; height: 48px;
-        z-index: 50; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr));
+        z-index: 50; display: grid; grid-template-columns: repeat(10, minmax(0, 1fr));
         align-items: stretch; gap: 4px; padding: 4px; box-sizing: border-box;
         background: #0c181f;
       }
-      #browser-toolbar button {
+      #browser-toolbar button, #browser-toolbar a {
         min-width: 0; margin: 0; padding: 2px 4px;
         color: #ff7b72; background: #161b22; border: 1px solid #ff7b72;
         font: 12px "Roboto Mono", menlo, monospace;
+        display: flex; align-items: center; justify-content: center;
+        text-decoration: none; box-sizing: border-box;
       }
-      #browser-toolbar button:hover:enabled { background: #1f6feb; }
+      #browser-toolbar button:hover:enabled, #browser-toolbar a:hover { background: #1f6feb; }
       #browser-toolbar button:disabled { color: #777; border-color: #555; cursor: default; }
       #browser-status {
         position: fixed; bottom: 48px; right: 8px; z-index: 50;
@@ -246,6 +248,19 @@
       }
       #welcome-enter:hover { background: #1f6feb; }
       #welcome-enter:focus-visible { outline: 2px solid #8be9fd; outline-offset: 3px; }
+      #welcome-manual-link {
+        display: inline-block; margin: 14px auto 0; padding: 12px 24px;
+        background: #161b22; color: #ff7b72; border: 1px solid #ff7b72;
+        font: 16px monospace; text-decoration: none; text-align: center;
+        box-sizing: border-box;
+      }
+      #welcome-manual-link:hover { background: #1f6feb; }
+      #welcome-manual-link:focus-visible { outline: 2px solid #8be9fd; outline-offset: 3px; }
+      #welcome-dialog .enter-row {
+        display: flex; gap: 12px; justify-content: center; margin: 20px 0 0;
+      }
+      #welcome-dialog .enter-row #welcome-enter,
+      #welcome-dialog .enter-row #welcome-manual-link { margin: 0; }
     </style>
     <script>
       function enterApp() {
@@ -411,9 +426,13 @@
     <dialog id="welcome-dialog" aria-label="Welcome to tickyticker">
       <pre id="welcome-logo" role="img" aria-label="Tickyticker logo"
         style="--logo-columns: {{ logo_columns }}; --logo-lines: {{ logo_lines }}">{{ welcome_logo | e }}</pre>
-      <button type="button" id="welcome-enter" onclick="enterApp()">oh my tickyticker</button>
+      <div class="enter-row">
+        <button type="button" id="welcome-enter" onclick="enterApp()">oh my tickyticker</button>
+        <a id="welcome-manual-link" href="/manual" target="_blank" rel="noopener">Read the manual</a>
+      </div>
     </dialog>
     <div id="browser-toolbar">
+      <a href="/manual" target="_blank" rel="noopener" title="Open the tickytickertextual user manual">Manual</a>
       <button type="button" id="restart-app" onclick="restartApp()"
         title="Clear selections and results, stop calculations, and start a fresh session">Restart app</button>
       <button type="button" disabled data-action="help" onclick="runAppAction('help')">Help</button>

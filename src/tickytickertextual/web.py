@@ -31,6 +31,16 @@ def _welcome_logo() -> str:
     return "tickyticker"
 
 
+def _manual_path() -> Path | None:
+    package = Path(__file__).resolve().parent
+    # Same editable-repo-copy pattern as _welcome_logo: works from a checkout
+    # (docs/ next to src/) and from an installed package (docs/ copied alongside it).
+    for path in (package.parent.parent / "docs" / "manual.html", package / "docs" / "manual.html"):
+        if path.is_file():
+            return path
+    return None
+
+
 class PlotServer(Server):
     """Host browser sessions and keep generated plots and exports in memory."""
 
@@ -244,12 +254,19 @@ class PlotServer(Server):
             },
         )
 
+    async def _manual(self, request: aiohttp_web.Request) -> aiohttp_web.StreamResponse:
+        manual_path = _manual_path()
+        if manual_path is None:
+            raise aiohttp_web.HTTPNotFound(text="Manual not installed on this server (docs/manual.html missing)")
+        return aiohttp_web.FileResponse(manual_path)
+
     async def _make_app(self):
         app = await super()._make_app()
         app._client_max_size = 64 * 1024 * 1024
         app.router.add_post("/_publish", self._publish)
         app.router.add_post("/restart", self._restart)
         app.router.add_post("/action", self._action)
+        app.router.add_get("/manual", self._manual)
         app.router.add_get("/plots/{key}", self._document)
         app.router.add_get("/exports/status", self._export_status)
         app.router.add_get(

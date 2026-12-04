@@ -11,6 +11,7 @@ from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 import pytest
 
+from tickytickertextual import web
 from tickytickertextual.web import PlotServer
 
 
@@ -175,4 +176,29 @@ def test_toolbar_updates_are_pushed_and_preserve_cached_exports():
                 assert selected['revision'] > ready['revision']
                 assert server.exports == exports
                 assert 'hela.d,100' in await (await client.get('/exports/selected.csv')).text()
+    asyncio.run(exercise())
+
+
+def test_manual_route_serves_docs_manual_html(monkeypatch, tmp_path):
+    manual = tmp_path / "manual.html"
+    manual.write_text("<!doctype html><title>stub manual</title>")
+    monkeypatch.setattr(web, "_manual_path", lambda: manual)
+
+    async def exercise():
+        server = PlotServer("true")
+        async with TestClient(TestServer(await server._make_app())) as client:
+            response = await client.get("/manual")
+            assert response.status == 200
+            assert "stub manual" in await response.text()
+    asyncio.run(exercise())
+
+
+def test_manual_route_404s_when_not_installed(monkeypatch):
+    monkeypatch.setattr(web, "_manual_path", lambda: None)
+
+    async def exercise():
+        server = PlotServer("true")
+        async with TestClient(TestServer(await server._make_app())) as client:
+            response = await client.get("/manual")
+            assert response.status == 404
     asyncio.run(exercise())

@@ -2500,7 +2500,14 @@ Shift+H opens this help. Escape or Close dismisses it. q quits."""
     def compose(self) -> ComposeResult:
         with Container(id="help-dialog"):
             yield Static("tickytickertextual help", id="help-title")
-            yield Static(self.HELP_TEXT, id="help-content")
+            text = self.HELP_TEXT
+            if self.app.bridge_url:
+                # bridge_url is the loopback address this process uses for its own
+                # outbound calls to the bridge (see _effective_public_url in web.py),
+                # not necessarily what a browser used to reach it - so point at the
+                # Manual button in the browser toolbar instead of guessing a URL.
+                text = "[b]Manual[/b]  see the \"Manual\" button in the browser toolbar below\n\n" + text
+            yield Static(text, id="help-content")
             yield Button("Close", id="help-close", variant="primary")
 
     def on_mount(self) -> None:
