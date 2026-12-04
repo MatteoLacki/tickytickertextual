@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import fcntl
 import fnmatch
 import html
 import io
@@ -21,7 +20,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, Sequence, TextIO
+from typing import Iterable, Sequence
 
 import numpy as np
 from rich.cells import cell_len, set_cell_size
@@ -29,6 +28,7 @@ from rich.style import Style
 from rich.syntax import Syntax
 from rich.text import Text
 from tickyticker import charge_regions
+from .instance_lock import BoundedInstanceLock, DEFAULT_MAX_INSTANCES, InstanceAlreadyRunning
 from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -104,10 +104,6 @@ SETTING_DEFINITIONS = (
 
 class ConfigurationError(ValueError):
     """Raised when the algorithm settings TOML is invalid."""
-
-
-class InstanceAlreadyRunning(RuntimeError):
-    """Raised when the process-wide Linux lock is already held."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,38 +285,6 @@ def load_algorithm_settings(path: Path) -> AlgorithmSettings:
     settings = AlgorithmSettings(**values, target_amount_ng=float(target), pm_qc_amount_ng=float(pm_amount))
     settings.validate()
     return settings
-
-
-class SingleInstanceLock:
-    """Hold a Linux advisory lock for the lifetime of the UI process."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path.expanduser()
-        self._handle: TextIO | None = None
-
-    def __enter__(self) -> SingleInstanceLock:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        handle = self.path.open("a+")
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            handle.close()
-            raise InstanceAlreadyRunning(
-                f"Another tickytickertextual instance holds {self.path}"
-            ) from error
-        handle.seek(0)
-        handle.truncate()
-        handle.write(str(os.getpid()))
-        handle.flush()
-        self._handle = handle
-        return self
-
-    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        handle = self._handle
-        if handle is not None:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            handle.close()
-            self._handle = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2733,8 +2697,10 @@ class FileViewerShell(App[None]):
         plot_directory: str | os.PathLike[str] = "/tmp/tickyticker/plots",
         plot_base_url: str | None = None,
         export_directory: str | os.PathLike[str] | None = None,
+        instance_lock: BoundedInstanceLock | None = None,
     ):
         super().__init__()
+        self.instance_lock = instance_lock
         self.navigator = FileSystemNavigator(root, show_hidden=show_hidden)
         self.entries: tuple[FileEntry, ...] = ()
         self.folders_only = True
@@ -2798,6 +2764,16 @@ class FileViewerShell(App[None]):
         current = self.query_one("#current-pane", CurrentOptionList)
         current.focus()
         self.call_after_refresh(current.focus)
+        if self.instance_lock is not None:
+            self._refresh_session_count()
+            self.set_interval(5.0, self._refresh_session_count)
+
+    def _refresh_session_count(self) -> None:
+        lock = self.instance_lock
+        if lock is None:
+            return
+        count = lock.active_count()
+        self.sub_title = f"{self.SUB_TITLE} · {count}/{lock.max_instances} sessions"
 
     def on_option_list_option_highlighted(
         self, event: OptionList.OptionHighlighted
@@ -3938,6 +3914,42 @@ class FileViewerApp(WorkflowMixin, FileViewerShell):
     """Navigation shell with multi-HeLa analysis and browser delivery."""
 
 
+class SessionBusyApp(App[None]):
+    """Shown instead of the real UI when every session slot is already claimed.
+
+    textual-serve only starts forwarding a subprocess's stdout to the browser
+    once that process completes a Textual-app startup handshake; text written
+    to stderr (e.g. a bare SystemExit) before that point is swallowed into the
+    bridge's own log and never reaches the connecting browser. Running this
+    tiny app instead means the rejection is always visible, whether the
+    session was opened via the browser bridge or the `tickytickertextual` CLI.
+    """
+
+    CSS = """
+    Screen {
+        background: #0d1117;
+        color: #c9d1d9;
+        align: center middle;
+    }
+
+    #busy-message {
+        width: auto;
+        padding: 2 4;
+        border: round #f85149;
+        text-align: center;
+    }
+    """
+
+    BINDINGS = [Binding("q", "quit", "Quit"), Binding("ctrl+c", "quit", "Quit")]
+
+    def __init__(self, message: str) -> None:
+        super().__init__()
+        self._message = message
+
+    def compose(self) -> ComposeResult:
+        yield Static(self._message, id="busy-message")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--production", action="store_true", help="Suppress toast notifications")
@@ -3954,7 +3966,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--lock-file",
         type=Path,
         default=Path("/tmp/tickyticker/tickytickertextual.lock"),
-        help="Linux advisory lock preventing concurrent UI instances",
+        help=f"Linux advisory lock capping concurrent UI instances at {DEFAULT_MAX_INSTANCES}",
     )
     parser.add_argument(
         "--plot-directory",
@@ -3981,45 +3993,57 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    # Start the resource tracker now, while stderr is still a real fd. Textual's
-    # App.run() redirects sys.stderr to a capture object whose fileno() returns
-    # -1; if numba's parallel njit functions (used by charge_regions.analyse)
-    # lazily start the tracker later via a multiprocessing lock, that -1 fd
-    # reaches _posixsubprocess.fork_exec and raises
-    # "ValueError: bad value(s) in fds_to_keep".
-    multiprocessing.resource_tracker.ensure_running()
-    # Same principle, different hazard: analyse()/analyse_line_tic() split work
-    # across worker processes (frame decompression dominates their runtime and
-    # is single-core CPU-bound). Spawning those workers concurrently with this
-    # app's asyncio event loop (once App.run() starts it) is racy - observed
-    # both BrokenProcessPool and a spurious multiprocessing "bootstrapping
-    # phase" RuntimeError, neither reproducible without that concurrent event
-    # loop. Pre-spawning all of them now, before the loop exists, means later
-    # calls only ever submit work to already-alive workers, which is safe.
-    charge_regions.prewarm_worker_pool()
     args = build_parser().parse_args(argv)
     working_directory = args.working_directory or Path.cwd()
+
+    # Claim a session slot before doing anything expensive. If every slot is
+    # taken, show that via a real (tiny) Textual app rather than SystemExit -
+    # see SessionBusyApp - and skip the costly setup below entirely.
+    lock = BoundedInstanceLock(args.lock_file, DEFAULT_MAX_INSTANCES)
     try:
-        with SingleInstanceLock(args.lock_file):
-            app = FileViewerApp(
-                working_directory,
-                show_hidden=args.show_hidden,
-                settings_path=args.settings,
-                plot_directory=args.plot_directory,
-                plot_base_url=args.plot_base_url,
-                export_directory=args.export_directory,
-                production=args.production,
-                bridge_url=args.bridge_url,
-                bridge_token=args.bridge_token,
-            )
-            app.run()
+        lock.acquire()
+    except InstanceAlreadyRunning as error:
+        SessionBusyApp(str(error)).run()
+        return
+
+    try:
+        # Start the resource tracker now, while stderr is still a real fd. Textual's
+        # App.run() redirects sys.stderr to a capture object whose fileno() returns
+        # -1; if numba's parallel njit functions (used by charge_regions.analyse)
+        # lazily start the tracker later via a multiprocessing lock, that -1 fd
+        # reaches _posixsubprocess.fork_exec and raises
+        # "ValueError: bad value(s) in fds_to_keep".
+        multiprocessing.resource_tracker.ensure_running()
+        # Same principle, different hazard: analyse()/analyse_line_tic() split work
+        # across worker processes (frame decompression dominates their runtime and
+        # is single-core CPU-bound). Spawning those workers concurrently with this
+        # app's asyncio event loop (once App.run() starts it) is racy - observed
+        # both BrokenProcessPool and a spurious multiprocessing "bootstrapping
+        # phase" RuntimeError, neither reproducible without that concurrent event
+        # loop. Pre-spawning all of them now, before the loop exists, means later
+        # calls only ever submit work to already-alive workers, which is safe.
+        charge_regions.prewarm_worker_pool()
+        app = FileViewerApp(
+            working_directory,
+            show_hidden=args.show_hidden,
+            settings_path=args.settings,
+            plot_directory=args.plot_directory,
+            plot_base_url=args.plot_base_url,
+            export_directory=args.export_directory,
+            production=args.production,
+            bridge_url=args.bridge_url,
+            bridge_token=args.bridge_token,
+            instance_lock=lock,
+        )
+        app.run()
     except (
         NavigationError,
         ConfigurationError,
-        InstanceAlreadyRunning,
         OSError,
     ) as error:
         raise SystemExit(str(error)) from error
+    finally:
+        lock.release()
 
 
 if __name__ == "__main__":

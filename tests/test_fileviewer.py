@@ -17,6 +17,7 @@ from tickytickertextual.app import (
     AlgorithmSettings,
     AnalysisErrorScreen,
     AnalysisPlot,
+    BoundedInstanceLock,
     ChargeScanScreen,
     FileSystemNavigator,
     FilterScreen,
@@ -26,7 +27,6 @@ from tickytickertextual.app import (
     InstanceAlreadyRunning,
     NavigationError,
     SettingsScreen,
-    SingleInstanceLock,
     adapt_charge_scan_result,
     analysis_error_advice,
     dominant_charge_svg,
@@ -1034,12 +1034,22 @@ def test_browser_exports_are_published_in_memory_as_utf8(
     assert not export_directory.exists()
 
 
-def test_single_instance_lock_is_exclusive_and_released(tmp_path: Path) -> None:
+def test_bounded_instance_lock_caps_concurrent_sessions(tmp_path: Path) -> None:
     lock_path = tmp_path / "app.lock"
-    with SingleInstanceLock(lock_path):
-        with pytest.raises(InstanceAlreadyRunning):
-            with SingleInstanceLock(lock_path):
-                pass
+    with BoundedInstanceLock(lock_path, max_instances=3) as first:
+        assert first.slot == 0
+        assert first.active_count() == 1
+        with BoundedInstanceLock(lock_path, max_instances=3) as second:
+            assert second.slot == 1
+            assert second.active_count() == 2
+            with BoundedInstanceLock(lock_path, max_instances=3) as third:
+                assert third.slot == 2
+                assert third.active_count() == 3
+                with pytest.raises(InstanceAlreadyRunning):
+                    with BoundedInstanceLock(lock_path, max_instances=3):
+                        pass
+            assert second.active_count() == 2
 
-    with SingleInstanceLock(lock_path):
-        assert lock_path.read_text() == str(os.getpid())
+    with BoundedInstanceLock(lock_path, max_instances=3) as lock:
+        assert lock.slot == 0
+        assert (lock_path.parent / f"{lock_path.name}.0").read_text() == str(os.getpid())
