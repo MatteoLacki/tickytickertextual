@@ -578,6 +578,17 @@ class WorkflowMixin:
                         for p in self.selected_paths)
                 and any(s.status == "complete" for s in self.tic_states.values()))
 
+    def _final_results_text(self):
+        if not self._results_ready() or not getattr(self, "_selected_display_rows", None):
+            return None
+        widths = self._selected_column_widths
+        lines = [" │ ".join(a._column_cell(name, width, right=i in (2, 3, 4, 5, 6, 7, 8))
+                             for i, (name, width) in enumerate(zip(TABLE_HEADER, widths)))]
+        for cells in self._selected_display_rows:
+            lines.append(" │ ".join(a._column_cell(value, width, right=i in (2, 3, 4, 5, 6, 7, 8))
+                                     for i, (value, width) in enumerate(zip(cells, widths))))
+        return "\n".join(lines)
+
     def _update_selected_status(self, index):
         super()._update_selected_status(index)
         self._publish_exports()

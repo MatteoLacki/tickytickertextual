@@ -205,6 +205,29 @@ def test_app_moves_into_directory_and_back(tmp_path: Path) -> None:
     asyncio.run(exercise())
 
 
+def test_single_click_only_highlights_double_click_opens(tmp_path: Path) -> None:
+    child = tmp_path / "alpha"
+    child.mkdir()
+
+    async def exercise() -> None:
+        app = FileViewerApp(tmp_path)
+        async with app.run_test(size=(100, 30)) as pilot:
+            option_list = app.query_one("#current-pane", OptionList)
+            assert [entry.name for entry in app.entries] == ["alpha"]
+
+            await pilot.click("#current-pane", offset=(3, 0))
+            await pilot.pause()
+            assert option_list.highlighted == 0
+            assert app.navigator.current == tmp_path
+            assert [entry.name for entry in app.entries] == ["alpha"]
+
+            await pilot.click("#current-pane", offset=(3, 0), times=2)
+            await pilot.pause()
+            assert app.navigator.current == child
+
+    asyncio.run(exercise())
+
+
 def test_dot_d_preview_shows_cached_metadata_and_file_sizes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

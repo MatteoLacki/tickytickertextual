@@ -1351,6 +1351,23 @@ class CurrentOptionList(OptionList):
         self.refresh(layout=True)
         self.post_message(TableResizeRequested(self.id))
 
+    def _on_click(self, event: events.Click) -> None:
+        # Textual's OptionList._on_click (an internal "_on_"-prefixed hook)
+        # always runs in addition to this one - overriding it doesn't replace
+        # it, it just adds another handler - and it posts OptionSelected (and
+        # so opens the entry) on every single click. action_select() is the
+        # one place that message actually gets posted, so gate *that*
+        # instead, using the chain recorded here: a single click should only
+        # move the highlight (which the base handler still does); opening a
+        # folder/dataset needs a double-click or Enter.
+        self._suppress_single_click_select = event.chain < 2
+
+    def action_select(self) -> None:
+        if getattr(self, "_suppress_single_click_select", False):
+            self._suppress_single_click_select = False
+            return
+        super().action_select()
+
 
 class SelectedOptionList(OptionList):
     """Option list with a clickable remove control on each row."""
@@ -2525,6 +2542,91 @@ Shift+H opens this help. Escape or Close dismisses it. q quits."""
             self.dismiss()
 
 
+IDLE_WARNING_SECONDS = 25 * 60
+IDLE_TIMEOUT_SECONDS = 30 * 60
+
+
+class IdleWarningScreen(ModalScreen[None]):
+    """A dismissable heads-up that the session is about to close from inactivity."""
+
+    CSS = """
+    IdleWarningScreen {
+        align: center middle;
+        background: #000000 70%;
+    }
+
+    #idle-warning-dialog {
+        width: 60;
+        max-width: 95%;
+        padding: 1 2;
+        border: round #ffb86c;
+        background: #161b22;
+        color: #c9d1d9;
+    }
+
+    #idle-warning-title {
+        text-style: bold;
+        color: #ffb86c;
+        margin-bottom: 1;
+    }
+    """
+
+    def __init__(self, minutes_remaining: int) -> None:
+        super().__init__()
+        self._minutes_remaining = minutes_remaining
+
+    def compose(self) -> ComposeResult:
+        with Container(id="idle-warning-dialog"):
+            yield Static("Still there?", id="idle-warning-title")
+            yield Static(
+                f"No activity for a while - this session will close in about "
+                f"{self._minutes_remaining} minute(s) to free up a slot for others.\n"
+                "Press any key, or click, to stay connected."
+            )
+
+
+class SessionTimedOutScreen(ModalScreen[None]):
+    """The last thing shown before an idle session exits."""
+
+    CSS = """
+    SessionTimedOutScreen {
+        align: center middle;
+        background: #000000 85%;
+    }
+
+    #timeout-dialog {
+        width: auto;
+        max-width: 95%;
+        padding: 1 2;
+        border: round #ff7b72;
+        background: #161b22;
+        color: #c9d1d9;
+    }
+
+    #timeout-title {
+        text-style: bold;
+        color: #ff7b72;
+        margin-bottom: 1;
+    }
+
+    #timeout-body {
+        color: #8b949e;
+    }
+    """
+
+    def __init__(self, results_text: str | None) -> None:
+        super().__init__()
+        self._results_text = results_text
+
+    def compose(self) -> ComposeResult:
+        with Container(id="timeout-dialog"):
+            yield Static("Session closed due to inactivity", id="timeout-title")
+            if self._results_text:
+                yield Static("Your last completed results, for reference:")
+                yield Static(self._results_text, id="timeout-body")
+            else:
+                yield Static("Reconnect and start again when you're ready.", id="timeout-body")
+
 
 class FileViewerShell(App[None]):
     """Three-pane read-only filesystem navigator."""
@@ -2739,6 +2841,49 @@ class FileViewerShell(App[None]):
         )
         self.default_algorithm_settings = self.algorithm_settings
         self._analysis_running = False
+        self._last_activity = time.monotonic()
+        self._idle_warning_shown = False
+
+    # Deliberately excludes bare MouseMove: a browser terminal reports cursor
+    # position continuously while it merely rests over the window (trackpad
+    # jitter, OS mouse smoothing), which would otherwise reset the idle clock
+    # with nobody actually doing anything.
+    _ACTIVITY_EVENTS = (
+        events.Key, events.MouseDown, events.MouseUp, events.Click,
+        events.MouseScrollDown, events.MouseScrollUp,
+        events.MouseScrollLeft, events.MouseScrollRight, events.Paste,
+    )
+
+    async def on_event(self, event: events.Event) -> None:
+        if isinstance(event, self._ACTIVITY_EVENTS):
+            self._last_activity = time.monotonic()
+            if self._idle_warning_shown and isinstance(self.screen, IdleWarningScreen):
+                self._idle_warning_shown = False
+                self.screen.dismiss()
+        await super().on_event(event)
+
+    def _final_results_text(self) -> str | None:
+        """Hook for subclasses: a results summary to show before closing an idle session."""
+        return None
+
+    def _check_idle_timeout(self) -> None:
+        if self._analysis_running or self._tic_running:
+            # Don't close a session out from under work it kicked off itself.
+            self._last_activity = time.monotonic()
+            return
+        idle_for = time.monotonic() - self._last_activity
+        if idle_for >= IDLE_TIMEOUT_SECONDS:
+            self._close_for_inactivity()
+        elif idle_for >= IDLE_WARNING_SECONDS and not self._idle_warning_shown:
+            self._idle_warning_shown = True
+            remaining = max(1, round((IDLE_TIMEOUT_SECONDS - idle_for) / 60))
+            self.push_screen(IdleWarningScreen(remaining))
+
+    def _close_for_inactivity(self) -> None:
+        while len(self.screen_stack) > 1:
+            self.pop_screen()
+        self.push_screen(SessionTimedOutScreen(self._final_results_text()))
+        self.set_timer(10.0, self.exit)
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -2771,16 +2916,22 @@ class FileViewerShell(App[None]):
         current = self.query_one("#current-pane", CurrentOptionList)
         current.focus()
         self.call_after_refresh(current.focus)
-        if self.instance_lock is not None:
-            self._refresh_session_count()
-            self.set_interval(5.0, self._refresh_session_count)
+        self._refresh_header_status()
+        self.set_interval(5.0, self._refresh_header_status)
+        self.set_interval(30.0, self._check_idle_timeout)
 
-    def _refresh_session_count(self) -> None:
+    def _refresh_header_status(self) -> None:
+        parts = [self.SUB_TITLE]
         lock = self.instance_lock
-        if lock is None:
-            return
-        count = lock.active_count()
-        self.sub_title = f"{self.SUB_TITLE} · {count}/{lock.max_instances} sessions"
+        if lock is not None:
+            parts.append(f"{lock.active_count()}/{lock.max_instances} sessions")
+        if self._analysis_running or self._tic_running:
+            parts.append("busy · idle timer paused")
+        else:
+            remaining = max(0.0, IDLE_TIMEOUT_SECONDS - (time.monotonic() - self._last_activity))
+            minutes, seconds = divmod(int(remaining), 60)
+            parts.append(f"idle timeout in {minutes:02d}:{seconds:02d}")
+        self.sub_title = " · ".join(parts)
 
     def on_option_list_option_highlighted(
         self, event: OptionList.OptionHighlighted

@@ -2,8 +2,14 @@ import asyncio
 
 from textual.widgets import Button, Footer, OptionList, TabbedContent
 
-from tickytickertextual.app import AlgorithmSettings, ChargeScanScreen, FileViewerApp, HelpScreen, SettingsScreen, adapt_charge_scan_result
-from test_fileviewer import _fake_charge_result
+import time
+
+from tickytickertextual.app import (
+    AlgorithmSettings, ChargeScanScreen, DatasetTicState, FileViewerApp, HelpScreen,
+    IDLE_TIMEOUT_SECONDS, IDLE_WARNING_SECONDS, IdleWarningScreen, SessionTimedOutScreen,
+    SettingsScreen, adapt_charge_scan_result,
+)
+from test_fileviewer import _fake_charge_result, _fake_tic_result
 from test_multi_hela import make_dataset
 
 
@@ -162,4 +168,78 @@ def test_accept_paints_before_slow_tic_start_and_keeps_ui_responsive(tmp_path, m
                     await asyncio.sleep(.01)
             assert len(calls) == 1
             assert app.tic_states[hela].status == 'complete'
+    asyncio.run(exercise())
+
+
+def test_idle_warning_is_shown_and_dismissed_by_activity(tmp_path):
+    async def exercise():
+        app = FileViewerApp(tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._last_activity = time.monotonic() - (IDLE_WARNING_SECONDS + 60)
+            app._check_idle_timeout()
+            await pilot.pause()
+            assert isinstance(app.screen, IdleWarningScreen)
+            assert app._idle_warning_shown
+
+            await pilot.press('j')
+            await pilot.pause()
+            assert not isinstance(app.screen, IdleWarningScreen)
+            assert not app._idle_warning_shown
+    asyncio.run(exercise())
+
+
+def test_busy_session_never_warns_or_times_out(tmp_path):
+    async def exercise():
+        app = FileViewerApp(tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._tic_running = True
+            app._last_activity = time.monotonic() - (IDLE_TIMEOUT_SECONDS + 60)
+            app._check_idle_timeout()
+            await pilot.pause()
+            assert not isinstance(app.screen, (IdleWarningScreen, SessionTimedOutScreen))
+            assert time.monotonic() - app._last_activity < 1
+    asyncio.run(exercise())
+
+
+def test_idle_timeout_shows_completed_results_then_exits(tmp_path):
+    hela = make_dataset(tmp_path, 'hela.d', 'HeLa QC')
+
+    async def exercise():
+        settings = AlgorithmSettings()
+        app = FileViewerApp(tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.selected_paths = [hela]
+            app.tic_states[hela] = DatasetTicState(
+                status='complete', tic_below_line=176340, tic_above_line=4100,
+                result=_fake_tic_result(settings),
+            )
+            app._refresh_selected_pane()
+            await pilot.pause()
+
+            app._last_activity = time.monotonic() - (IDLE_TIMEOUT_SECONDS + 5)
+            app._check_idle_timeout()
+            await pilot.pause()
+            assert isinstance(app.screen, SessionTimedOutScreen)
+            body = str(app.screen.query_one('#timeout-body').render())
+            assert 'hela.d' in body and '176340' in body
+
+            async with asyncio.timeout(15):
+                while app.is_running:
+                    await asyncio.sleep(.1)
+    asyncio.run(exercise())
+
+
+def test_idle_timeout_with_no_results_shows_plain_message(tmp_path):
+    async def exercise():
+        app = FileViewerApp(tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._last_activity = time.monotonic() - (IDLE_TIMEOUT_SECONDS + 5)
+            app._check_idle_timeout()
+            await pilot.pause()
+            assert isinstance(app.screen, SessionTimedOutScreen)
+            assert 'Reconnect' in str(app.screen.query_one('#timeout-body').render())
     asyncio.run(exercise())
