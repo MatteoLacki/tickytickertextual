@@ -3956,6 +3956,11 @@ class FileViewerShell(App[None]):
             root_text.append("configured root\n", style="bold cyan")
             root_text.append(str(self.navigator.root), style="dim")
             root_text.append("\n\nNavigation is confined to this tree.", style="dim")
+            root_text.append(
+                "\n.d datasets are rarely at this level - expect to drill down "
+                "several folders deep (l/Enter or double-click) before you see any.",
+                style="dim",
+            )
             content.update(root_text)
             return
 
