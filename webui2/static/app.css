@@ -75,6 +75,9 @@ body {
   overflow: hidden;
 }
 .pane.wide { margin: 0 4px 4px; }
+/* Which pane the keyboard is driving. */
+.pane.focused { border-color: var(--blue); }
+.pane.focused > .pane-title { color: var(--cyan); }
 .pane-title {
   color: var(--dim);
   padding: 0 6px;

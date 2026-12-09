@@ -19,6 +19,9 @@ const state = {
   modal: false,
   generation: 0,
   pickedMeta: {},
+  focusPane: "current",   // "current" | "selected"
+  selCursor: 0,
+  helaOverride: {},       // path -> bool, when the auto-detection is wrong
 };
 
 const $ = (id) => document.getElementById(id);
@@ -34,14 +37,24 @@ function setStatus(text, cls = "") {
 }
 
 function keyHints() {
-  const hints = [["j/k ↑↓", "move"], ["l/→/Enter", "open"], ["h/←", "up"], ["space", "select"]];
+  const hints =
+    state.focusPane === "selected"
+      ? [["j/k ↑↓", "move"], ["space", "toggle HeLa"], ["Enter", "fit reference"],
+         ["x", "remove"], ["Ctrl+↑", "back to files"]]
+      : [["j/k ↑↓", "move"], ["l/→/Enter", "open"], ["h/←", "up"], ["space", "select"]];
+  if (state.picked.length && state.focusPane === "current") hints.push(["Ctrl+↓", ":selected:"]);
   if (state.picked.length) hints.push(["s", "settings"]);
-  if (state.picked.some((p) => datasetByPath(p)?.hela)) hints.push(["f", "fit"]);
+  if (state.picked.some((p) => isHela(p))) hints.push(["f", "fit"]);
   if (state.fitLine && !state.ticJob) hints.push(["a", "accept"], ["d", "discard"]);
   if (state.ticRows.length) hints.push(["e", "export"]);
   $("keys").innerHTML = hints
     .map(([k, label]) => `<span class="key">${k}</span> ${label}`)
     .join("  ·  ");
+}
+
+function isHela(path) {
+  if (path in state.helaOverride) return state.helaOverride[path];
+  return Boolean(state.pickedMeta[path]?.hela ?? datasetByPath(path)?.hela);
 }
 
 function datasetByPath(path) {
@@ -91,7 +104,7 @@ function renderPanes() {
   current.innerHTML = "";
   state.entries.forEach((entry, index) => {
     const classes = [entry.kind];
-    if (index === state.cursor) classes.push("cursor");
+    if (index === state.cursor && state.focusPane === "current") classes.push("cursor");
     if (entry.kind === "dataset") {
       classes.push(state.picked.includes(entry.path) ? "marked" : "unmarked");
       if (entry.path === state.reference) classes.push("reference");
@@ -106,7 +119,12 @@ function renderPanes() {
             { text: entry.volume ?? "…", cls: "num dim", width: "5em" },
           ];
     const element = row(classes.join(" "), cells);
-    element.onclick = () => { state.cursor = index; renderPanes(); syncCursorMetadata(); };
+    element.onclick = () => {
+      state.focusPane = "current";
+      state.cursor = index;
+      renderPanes();
+      syncCursorMetadata();
+    };
     element.ondblclick = () => activate();
     current.appendChild(element);
   });
@@ -161,7 +179,12 @@ async function renderPreview() {
 
 function renderSelected() {
   const pane = $("selected-pane");
-  if (!state.picked.length) { pane.hidden = true; return; }
+  if (!state.picked.length) {
+    pane.hidden = true;
+    pane.classList.remove("focused");
+    $("current-pane").classList.add("focused");
+    return;
+  }
   pane.hidden = false;
   const body = $("selected-body");
   body.innerHTML = "";
@@ -184,14 +207,16 @@ function renderSelected() {
   }
   body.appendChild(row("header", header));
 
-  state.picked.forEach((path) => {
+  state.picked.forEach((path, index) => {
     const meta = state.pickedMeta[path];
     const result = state.ticRows.find((r) => r.path === path);
+    const hela = isHela(path);
     const classes = ["dataset"];
+    if (index === state.selCursor && state.focusPane === "selected") classes.push("cursor");
     if (path === state.reference) classes.push("reference");
-    else if (meta.hela) classes.push("hela");
+    else if (hela) classes.push("hela");
     const cells = [
-      { text: path === state.reference ? "★" : meta.hela ? "H" : "", width: "1.5em" },
+      { text: path === state.reference ? "★" : hela ? "H" : "", width: "1.5em" },
       { text: meta.name, cls: "grow" },
       { text: meta.description || "unavailable", width: "16em" },
       { text: meta.gradient, cls: "num", width: "6em" },
@@ -206,11 +231,70 @@ function renderSelected() {
         { text: pct(result?.q_rel), cls: "num", width: "7em" },
       );
     }
-    body.appendChild(row(classes.join(" "), cells));
+    const element = row(classes.join(" "), cells);
+    element.onclick = () => {
+      state.focusPane = "selected";
+      state.selCursor = index;
+      renderPanes();
+    };
+    element.ondblclick = () => chooseReference();
+    body.appendChild(element);
   });
+  $("current-pane").classList.toggle("focused", state.focusPane === "current");
+  pane.classList.toggle("focused", state.focusPane === "selected");
 }
 
 // -------------------------------------------------------------------- actions
+
+/* Actions on the :selected: worklist itself. */
+
+function selectedPath() {
+  return state.picked[state.selCursor];
+}
+
+function invalidateResults() {
+  state.fitJob = state.fitLine = state.ticJob = null;
+  state.ticRows = [];
+  $("fit-section").hidden = true;
+  $("chromatogram-section").hidden = true;
+}
+
+function removeSelected() {
+  const path = selectedPath();
+  if (path === undefined) return;
+  state.picked.splice(state.selCursor, 1);
+  delete state.pickedMeta[path];
+  if (state.reference === path) state.reference = null;
+  state.selCursor = Math.max(0, Math.min(state.selCursor, state.picked.length - 1));
+  if (!state.picked.length) state.focusPane = "current";
+  invalidateResults();
+  renderPanes();
+  setStatus(`${state.picked.length} selected`);
+}
+
+function toggleHela() {
+  const path = selectedPath();
+  if (path === undefined) return;
+  const next = !isHela(path);
+  state.helaOverride[path] = next;
+  if (!next && state.reference === path) state.reference = null;
+  invalidateResults();
+  renderPanes();
+  setStatus(next ? "marked as HeLa" : "no longer a HeLa");
+}
+
+function chooseReference() {
+  const path = selectedPath();
+  if (path === undefined) return;
+  if (!isHela(path)) {
+    setStatus("Space enables a HeLa; Enter selects it for fitting", "error");
+    return;
+  }
+  state.reference = path;
+  invalidateResults();
+  renderPanes();
+  setStatus(`fitting reference: ${state.pickedMeta[path].name}`);
+}
 
 async function load(path) {
   const listing = await api(`/api/ls?path=${encodeURIComponent(path || "")}`);
@@ -434,8 +518,41 @@ document.addEventListener("keydown", async (event) => {
     return;
   }
   if (state.busy) return;
-
   const key = event.key;
+
+  // Moving between the file panes and the worklist, as Ctrl+arrows do in the
+  // terminal app.
+  if (event.ctrlKey && (key === "ArrowDown" || key === "ArrowUp")) {
+    event.preventDefault();
+    if (key === "ArrowDown" && state.picked.length) state.focusPane = "selected";
+    if (key === "ArrowUp") state.focusPane = "current";
+    renderPanes();
+    return;
+  }
+
+  // Keys that work whichever pane has focus.
+  if (key === "s" && state.picked.length) { openSettings(); return; }
+  if (key === "f" && state.picked.length) { await startFit(); return; }
+  if (key === "a" && state.fitLine) { await acceptFit(); return; }
+  if (key === "d" && state.fitLine) { discardFit(); return; }
+  if (key === "e" && state.ticRows.length) { exportTsv(); return; }
+
+  if (state.focusPane === "selected") {
+    const lastRow = state.picked.length - 1;
+    if (key === "j" || key === "ArrowDown") state.selCursor = Math.min(lastRow, state.selCursor + 1);
+    else if (key === "k" || key === "ArrowUp") state.selCursor = Math.max(0, state.selCursor - 1);
+    else if (key === "g") state.selCursor = 0;
+    else if (key === "G") state.selCursor = Math.max(0, lastRow);
+    else if (key === " ") { event.preventDefault(); toggleHela(); return; }
+    else if (key === "Enter") { chooseReference(); return; }
+    else if (key === "x") { removeSelected(); return; }
+    else if (key === "h" || key === "ArrowLeft") { state.focusPane = "current"; }
+    else return;
+    event.preventDefault();
+    renderPanes();
+    return;
+  }
+
   const last = state.entries.length - 1;
   if (key === "j" || key === "ArrowDown") state.cursor = Math.min(last, state.cursor + 1);
   else if (key === "k" || key === "ArrowUp") state.cursor = Math.max(0, state.cursor - 1);
@@ -448,11 +565,6 @@ document.addEventListener("keydown", async (event) => {
     return;
   }
   else if (key === " ") { event.preventDefault(); await toggleSelect(); return; }
-  else if (key === "s" && state.picked.length) { openSettings(); return; }
-  else if (key === "f" && state.picked.length) { await startFit(); return; }
-  else if (key === "a" && state.fitLine) { await acceptFit(); return; }
-  else if (key === "d" && state.fitLine) { discardFit(); return; }
-  else if (key === "e" && state.ticRows.length) { exportTsv(); return; }
   else return;
   event.preventDefault();
   renderPanes();
