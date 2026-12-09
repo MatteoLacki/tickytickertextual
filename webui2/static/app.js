@@ -40,7 +40,7 @@ function keyHints() {
   const hints =
     state.focusPane === "selected"
       ? [["j/k ↑↓", "move"], ["space", "toggle HeLa"], ["Enter", "fit reference"],
-         ["x", "remove"], ["Ctrl+↑", "back to files"]]
+         ["x/Del", "remove"], ["Ctrl+↑", "back to files"]]
       : [["j/k ↑↓", "move"], ["l/→/Enter", "open"], ["h/←", "up"], ["space", "select"]];
   if (state.picked.length && state.focusPane === "current") hints.push(["Ctrl+↓", ":selected:"]);
   if (state.picked.length) hints.push(["s", "settings"]);
@@ -520,22 +520,25 @@ document.addEventListener("keydown", async (event) => {
   if (state.busy) return;
   const key = event.key;
 
-  // Moving between the file panes and the worklist, as Ctrl+arrows do in the
-  // terminal app.
+  // Claim every key we act on, so neither the browser nor a keyboard
+  // extension also acts on it - "x" is close-tab in Vimium and friends.
+  const mine = () => { event.preventDefault(); event.stopPropagation(); };
+
   if (event.ctrlKey && (key === "ArrowDown" || key === "ArrowUp")) {
-    event.preventDefault();
+    mine();
     if (key === "ArrowDown" && state.picked.length) state.focusPane = "selected";
     if (key === "ArrowUp") state.focusPane = "current";
     renderPanes();
     return;
   }
+  if (event.ctrlKey || event.metaKey || event.altKey) return;  // leave real browser shortcuts alone
 
   // Keys that work whichever pane has focus.
-  if (key === "s" && state.picked.length) { openSettings(); return; }
-  if (key === "f" && state.picked.length) { await startFit(); return; }
-  if (key === "a" && state.fitLine) { await acceptFit(); return; }
-  if (key === "d" && state.fitLine) { discardFit(); return; }
-  if (key === "e" && state.ticRows.length) { exportTsv(); return; }
+  if (key === "s" && state.picked.length) { mine(); openSettings(); return; }
+  if (key === "f" && state.picked.length) { mine(); await startFit(); return; }
+  if (key === "a" && state.fitLine) { mine(); await acceptFit(); return; }
+  if (key === "d" && state.fitLine) { mine(); discardFit(); return; }
+  if (key === "e" && state.ticRows.length) { mine(); exportTsv(); return; }
 
   if (state.focusPane === "selected") {
     const lastRow = state.picked.length - 1;
@@ -543,12 +546,12 @@ document.addEventListener("keydown", async (event) => {
     else if (key === "k" || key === "ArrowUp") state.selCursor = Math.max(0, state.selCursor - 1);
     else if (key === "g") state.selCursor = 0;
     else if (key === "G") state.selCursor = Math.max(0, lastRow);
-    else if (key === " ") { event.preventDefault(); toggleHela(); return; }
-    else if (key === "Enter") { chooseReference(); return; }
-    else if (key === "x") { removeSelected(); return; }
+    else if (key === " ") { mine(); toggleHela(); return; }
+    else if (key === "Enter") { mine(); chooseReference(); return; }
+    else if (key === "x" || key === "Delete") { mine(); removeSelected(); return; }
     else if (key === "h" || key === "ArrowLeft") { state.focusPane = "current"; }
     else return;
-    event.preventDefault();
+    mine();
     renderPanes();
     return;
   }
@@ -558,15 +561,16 @@ document.addEventListener("keydown", async (event) => {
   else if (key === "k" || key === "ArrowUp") state.cursor = Math.max(0, state.cursor - 1);
   else if (key === "g") state.cursor = 0;
   else if (key === "G") state.cursor = Math.max(0, last);
-  else if (key === "l" || key === "ArrowRight" || key === "Enter") { await activate(); return; }
+  else if (key === "l" || key === "ArrowRight" || key === "Enter") { mine(); await activate(); return; }
   else if (key === "h" || key === "ArrowLeft" || key === "Backspace") {
+    mine();
     if (state.cwd !== state.root) { await open(state.cwd.replace(/\/[^/]+$/, "") || "/"); }
     else setStatus("Already at the configured root");
     return;
   }
-  else if (key === " ") { event.preventDefault(); await toggleSelect(); return; }
+  else if (key === " ") { mine(); await toggleSelect(); return; }
   else return;
-  event.preventDefault();
+  mine();
   renderPanes();
   syncCursorMetadata();
 });
