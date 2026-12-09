@@ -1,0 +1,478 @@
+"""A browser UI that looks and behaves like the terminal app, but isn't one.
+
+Nothing here renders into a terminal grid, so plots are ordinary images
+rather than block characters or sixel escapes. The analysis itself is
+untouched: every number comes from tickyticker.charge_regions, the same
+library the Textual app calls.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import sqlite3
+import threading
+import uuid
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+from tickyticker import charge_regions
+
+HERE = Path(__file__).resolve().parent
+CHARGE_COLORS = {1: (88, 166, 255), 2: (255, 184, 108), 3: (126, 231, 135)}
+
+app = FastAPI()
+ROOT = Path("/mnt/ms/RAW")
+JOBS: dict[str, "Job"] = {}
+
+
+# --------------------------------------------------------------------- metadata
+
+
+def _file_size(path: Path) -> int | None:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
+def _size_text(size: int | None) -> str:
+    if size is None:
+        return "NA"
+    value = float(size)
+    for unit in ("B", "kB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return "NA"
+
+
+def _gradient_text(seconds: float | None) -> str:
+    if seconds is None:
+        return "NA"
+    minutes, remainder = divmod(int(seconds), 60)
+    return f"{minutes}m{remainder:02d}s"
+
+
+_metadata_cache: dict[str, dict] = {}
+
+
+def dataset_metadata(path: Path) -> dict:
+    key = str(path)
+    if key in _metadata_cache:
+        return _metadata_cache[key]
+
+    description = volume = unit = None
+    sample_info = path / "SampleInfo.xml"
+    if sample_info.is_file():
+        try:
+            root = ET.parse(sample_info).getroot()
+            sample = next(
+                (e for e in root.iter() if e.tag.rsplit("}", 1)[-1] == "Sample"), None
+            )
+            if sample is not None:
+                description = (sample.get("Description") or "").strip() or None
+                raw = sample.get("Volume")
+                if raw is not None:
+                    try:
+                        if np.isfinite(float(raw)) and float(raw) >= 0:
+                            volume = raw
+                    except ValueError:
+                        pass
+            unit = next(
+                (e.get("Value") for e in root.iter() if e.get("Name") == "AutoSamplerVolumeUnit"),
+                None,
+            )
+        except (OSError, ET.ParseError):
+            pass
+
+    gradient = mz_lower = mz_upper = None
+    database = path / "analysis.tdf"
+    if database.is_file():
+        try:
+            uri = f"{database.resolve(strict=True).as_uri()}?mode=ro"
+            with sqlite3.connect(uri, uri=True, timeout=1.0) as connection:
+                row = connection.execute(
+                    'SELECT MAX("Time") - MIN("Time") FROM "Frames"'
+                ).fetchone()
+                span = float(row[0]) if row and row[0] is not None else None
+                if span is not None and np.isfinite(span) and span >= 0:
+                    gradient = span
+                try:
+                    limits = dict(
+                        connection.execute(
+                            'SELECT "Key", "Value" FROM "GlobalMetadata" WHERE "Key" IN (?, ?)',
+                            ("MzAcqRangeLower", "MzAcqRangeUpper"),
+                        ).fetchall()
+                    )
+                    mz_lower = float(limits["MzAcqRangeLower"])
+                    mz_upper = float(limits["MzAcqRangeUpper"])
+                except (sqlite3.Error, KeyError, TypeError, ValueError):
+                    mz_lower = mz_upper = None
+        except (OSError, sqlite3.Error, TypeError, ValueError):
+            pass
+
+    meta = {
+        "path": str(path),
+        "name": path.name,
+        "description": description,
+        "gradient": _gradient_text(gradient),
+        "volume": f"{volume} {unit or ''}".strip() if volume else "NA",
+        "tdf_size": _size_text(_file_size(database)),
+        "bin_size": _size_text(_file_size(path / "analysis.tdf_bin")),
+        "mz_range": (
+            f"{mz_lower:.0f} – {mz_upper:.0f}"
+            if mz_lower is not None and mz_upper is not None and np.isfinite(mz_lower)
+            else "NA"
+        ),
+        "hela": "hela" in (description or "").lower(),
+        "usable": gradient is not None and volume is not None,
+    }
+    _metadata_cache[key] = meta
+    return meta
+
+
+def safe_path(raw: str | None) -> Path:
+    path = Path(raw) if raw else ROOT
+    resolved = path.resolve()
+    if resolved != ROOT and ROOT not in resolved.parents:
+        raise HTTPException(400, "outside the configured root")
+    return resolved
+
+
+# ------------------------------------------------------------------------ jobs
+
+
+@dataclass
+class Job:
+    kind: str
+    message: str = "starting…"
+    done: bool = False
+    error: str | None = None
+    fit: object = None
+    tics: dict = field(default_factory=dict)
+    order: list[str] = field(default_factory=list)
+    settings: dict = field(default_factory=dict)
+    progress: float = 0.0
+
+
+def run_fit_job(job: Job, dataset: Path, settings: dict) -> None:
+    try:
+        job.fit = charge_regions.analyse(
+            dataset,
+            mz_min=settings["mz_min"], mz_max=settings["mz_max"],
+            min_intensity=settings["min_intensity"], frame_stride=settings["frame_stride"],
+            rt_min=settings["rt_min"], rt_max=settings["rt_max"],
+            progress=lambda text: setattr(job, "message", text),
+        )
+        job.message = f"fitted in {job.fit.runtime_seconds:.1f}s"
+    except Exception as error:
+        job.error = f"{type(error).__name__}: {error}"
+    finally:
+        job.done = True
+
+
+def run_tic_job(job: Job, datasets: list[Path], line: dict, settings: dict) -> None:
+    try:
+        for index, dataset in enumerate(datasets):
+            job.progress = index / len(datasets)
+            job.message = f"{dataset.name} ({index + 1}/{len(datasets)})"
+            try:
+                job.tics[str(dataset)] = charge_regions.analyse_line_tic(
+                    dataset,
+                    intercept=line["intercept"], slope=line["slope"],
+                    mz_min=settings["mz_min"], mz_max=settings["mz_max"],
+                    min_intensity=settings["min_intensity"],
+                    frame_stride=settings["frame_stride"],
+                    rt_min=settings["rt_min"], rt_max=settings["rt_max"],
+                )
+            except Exception as error:
+                job.tics[str(dataset)] = f"{type(error).__name__}: {error}"
+        job.progress = 1.0
+        job.message = "done"
+    except Exception as error:
+        job.error = f"{type(error).__name__}: {error}"
+    finally:
+        job.done = True
+
+
+# --------------------------------------------------------------------- figures
+
+
+def charge_map_png(result: charge_regions.ChargeRegionResult, scale: int = 6) -> bytes:
+    """Dominant charge per m/z x mobility cell, as a real raster image."""
+    intensities = result.intensities
+    dominant = np.argmax(intensities, axis=0)
+    total = intensities.sum(axis=0)
+    weight = np.zeros_like(total)
+    positive = total > 0
+    if positive.any():
+        logged = np.log10(total[positive])
+        low, high = logged.min(), logged.max()
+        weight[positive] = (logged - low) / (high - low) if high > low else 1.0
+
+    rgb = np.zeros((*dominant.shape, 3), dtype=np.uint8)
+    for index, charge in enumerate(result.charges[:3]):
+        colour = CHARGE_COLORS.get(int(charge), (200, 200, 200))
+        mask = (dominant == index) & positive
+        for channel in range(3):
+            rgb[..., channel][mask] = (colour[channel] * weight[mask]).astype(np.uint8)
+
+    # Draw the fitted separator straight into the pixel grid.
+    line = result.line_data.get("line", {}) if isinstance(result.line_data, dict) else {}
+    intercept, slope = line.get("intercept"), line.get("slope")
+    if intercept is not None and slope is not None:
+        mz_centers = (result.mz_edges[:-1] + result.mz_edges[1:]) / 2
+        mobility = intercept + slope * mz_centers
+        edges = result.mobility_edges
+        rows = np.searchsorted(edges, mobility) - 1
+        for column, row in enumerate(rows):
+            if 0 <= row < rgb.shape[0]:
+                rgb[row, column] = (255, 255, 255)
+
+    image = Image.fromarray(np.flipud(rgb), mode="RGB")
+    image = image.resize((image.width * scale, image.height * scale), Image.NEAREST)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 900, height: int = 220) -> str:
+    """A below/above-line chromatogram as plain SVG - no JS, no plotting library."""
+    minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
+    below = np.asarray(tic.tic_below_line_per_frame, dtype=float)
+    above = np.asarray(tic.tic_above_line_per_frame, dtype=float)
+    if minutes.size == 0:
+        return '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+
+    pad_left, pad_bottom, pad_top, pad_right = 62, 26, 10, 10
+    plot_width = width - pad_left - pad_right
+    plot_height = height - pad_top - pad_bottom
+    x_max = float(minutes.max()) or 1.0
+    y_max = float(max(below.max(initial=0.0), above.max(initial=0.0))) or 1.0
+
+    def to_points(values: np.ndarray) -> str:
+        xs = pad_left + minutes / x_max * plot_width
+        ys = pad_top + plot_height - values / y_max * plot_height
+        return " ".join(f"{x:.1f},{y:.1f}" for x, y in zip(xs, ys))
+
+    ticks = []
+    for fraction in (0, 0.25, 0.5, 0.75, 1.0):
+        x = pad_left + fraction * plot_width
+        y = pad_top + plot_height - fraction * plot_height
+        ticks.append(
+            f'<line x1="{pad_left}" y1="{y:.1f}" x2="{width - pad_right}" y2="{y:.1f}" '
+            f'stroke="#21262d" stroke-width="1"/>'
+            f'<text x="{pad_left - 6}" y="{y + 4:.1f}" fill="#6e7681" font-size="10" '
+            f'text-anchor="end" font-family="monospace">{y_max * fraction:.2e}</text>'
+            f'<text x="{x:.1f}" y="{height - 8}" fill="#6e7681" font-size="10" '
+            f'text-anchor="middle" font-family="monospace">{x_max * fraction:.1f}</text>'
+        )
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
+        f'width="100%" preserveAspectRatio="xMidYMid meet">'
+        f'{"".join(ticks)}'
+        f'<polyline fill="none" stroke="#58a6ff" stroke-width="1.2" points="{to_points(below)}"/>'
+        f'<polyline fill="none" stroke="#ffb86c" stroke-width="1.2" points="{to_points(above)}"/>'
+        f'<text x="{width - pad_right}" y="{pad_top + 10}" fill="#58a6ff" font-size="10" '
+        f'text-anchor="end" font-family="monospace">below line (QQ)</text>'
+        f'<text x="{width - pad_right}" y="{pad_top + 24}" fill="#ffb86c" font-size="10" '
+        f'text-anchor="end" font-family="monospace">above line (Q)</text>'
+        f"</svg>"
+    )
+
+
+# ------------------------------------------------------------------------ api
+
+
+@app.get("/", response_class=HTMLResponse)
+def index() -> str:
+    return (HERE / "static" / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/root")
+def api_root() -> dict:
+    return {"root": str(ROOT)}
+
+
+@app.get("/api/ls")
+def api_ls(path: str | None = None) -> dict:
+    target = safe_path(path)
+    folders, datasets = [], []
+    try:
+        for entry in sorted(target.iterdir()):
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            if entry.suffix == ".d":
+                datasets.append(dataset_metadata(entry))
+            else:
+                folders.append({"path": str(entry), "name": entry.name})
+    except OSError as error:
+        raise HTTPException(400, str(error))
+    return {
+        "path": str(target),
+        "parent": None if target == ROOT else str(target.parent),
+        "folders": folders,
+        "datasets": datasets,
+    }
+
+
+@app.post("/api/fit")
+def api_fit(payload: dict) -> dict:
+    dataset = safe_path(payload["dataset"])
+    settings = payload["settings"]
+    job = Job(kind="fit", settings=settings)
+    job_id = uuid.uuid4().hex
+    JOBS[job_id] = job
+    threading.Thread(target=run_fit_job, args=(job, dataset, settings), daemon=True).start()
+    return {"job": job_id}
+
+
+@app.post("/api/tic")
+def api_tic(payload: dict) -> dict:
+    fit_job = JOBS.get(payload["fit_job"])
+    if fit_job is None or fit_job.fit is None:
+        raise HTTPException(404, "no such fit")
+    datasets = [safe_path(p) for p in payload["datasets"]]
+    line = fit_job.fit.line_data["line"]
+    job = Job(kind="tic", settings=fit_job.settings)
+    job.order = [str(p) for p in datasets]
+    job_id = uuid.uuid4().hex
+    JOBS[job_id] = job
+    threading.Thread(
+        target=run_tic_job, args=(job, datasets, line, fit_job.settings), daemon=True
+    ).start()
+    return {"job": job_id}
+
+
+@app.get("/api/job/{job_id}")
+def api_job(job_id: str) -> dict:
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
+    payload = {
+        "kind": job.kind,
+        "message": job.message,
+        "done": job.done,
+        "error": job.error,
+        "progress": job.progress,
+    }
+    if job.kind == "fit" and job.fit is not None:
+        line = job.fit.line_data.get("line", {})
+        payload["line"] = {"intercept": line.get("intercept"), "slope": line.get("slope")}
+        payload["frames"] = int(job.fit.visited_ms1_frames)
+        payload["runtime"] = float(job.fit.runtime_seconds)
+        payload["axes"] = {
+            "mz_min": float(job.fit.mz_edges[0]),
+            "mz_max": float(job.fit.mz_edges[-1]),
+            "mobility_min": float(job.fit.mobility_edges[0]),
+            "mobility_max": float(job.fit.mobility_edges[-1]),
+            "charges": [int(c) for c in job.fit.charges],
+        }
+    if job.kind == "tic":
+        payload["results"] = tic_rows(job)
+    return payload
+
+
+def tic_rows(job: Job) -> list[dict]:
+    finished = {
+        path: result
+        for path, result in job.tics.items()
+        if isinstance(result, charge_regions.LineTicResult)
+    }
+    helas = [p for p in finished if dataset_metadata(Path(p))["hela"]]
+    below_mean = float(np.mean([finished[p].tic_below_line for p in helas])) if helas else None
+    above_mean = float(np.mean([finished[p].tic_above_line for p in helas])) if helas else None
+
+    rows = []
+    for path in job.order:
+        meta = dataset_metadata(Path(path))
+        result = job.tics.get(path)
+        row = {
+            "path": path,
+            "name": meta["name"],
+            "description": meta["description"] or "unavailable",
+            "gradient": meta["gradient"],
+            "volume": meta["volume"],
+            "hela": meta["hela"],
+        }
+        if isinstance(result, charge_regions.LineTicResult):
+            row["qq"] = int(result.tic_below_line)
+            row["q"] = int(result.tic_above_line)
+            row["qq_rel"] = result.tic_below_line / below_mean if below_mean else None
+            row["q_rel"] = result.tic_above_line / above_mean if above_mean else None
+        elif result is not None:
+            row["error"] = str(result)
+        rows.append(row)
+    return rows
+
+
+@app.get("/api/plot/charge/{job_id}.png")
+def api_charge_plot(job_id: str) -> Response:
+    job = JOBS.get(job_id)
+    if job is None or job.fit is None:
+        raise HTTPException(404, "no such fit")
+    return Response(charge_map_png(job.fit), media_type="image/png")
+
+
+@app.get("/api/plot/chromatogram/{job_id}.svg")
+def api_chromatogram(job_id: str, dataset: str) -> Response:
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
+    result = job.tics.get(str(safe_path(dataset)))
+    if not isinstance(result, charge_regions.LineTicResult):
+        raise HTTPException(404, "no chromatogram for that dataset")
+    return Response(chromatogram_svg(result), media_type="image/svg+xml")
+
+
+@app.get("/api/export/{job_id}.tsv", response_class=PlainTextResponse)
+def api_export(job_id: str) -> Response:
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
+    header = ["dataset", "description", "gradient", "volume", "QQ", "QQ/QQ-HeLa", "Q", "Q/Q-HeLa"]
+    lines = ["\t".join(header)]
+    for row in tic_rows(job):
+        lines.append(
+            "\t".join(
+                [
+                    row["name"], row["description"], row["gradient"], row["volume"],
+                    str(row.get("qq", "")),
+                    f"{row['qq_rel']:.4f}" if row.get("qq_rel") is not None else "",
+                    str(row.get("q", "")),
+                    f"{row['q_rel']:.4f}" if row.get("q_rel") is not None else "",
+                ]
+            )
+        )
+    return Response(
+        "\n".join(lines) + "\n",
+        media_type="text/tab-separated-values",
+        headers={"Content-Disposition": 'attachment; filename="selected.tsv"'},
+    )
+
+
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+
+def main() -> None:
+    global ROOT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("working_directory", nargs="?", default="/mnt/ms/RAW", type=Path)
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", default=8600, type=int)
+    args = parser.parse_args()
+    ROOT = args.working_directory.expanduser().resolve(strict=True)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

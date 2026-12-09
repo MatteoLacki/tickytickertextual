@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tickyticker</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header id="titlebar">
+    <span class="title">tickytickerweb</span>
+    <span class="subtitle">read-only · on-demand</span>
+    <span class="clock" id="clock"></span>
+  </header>
+
+  <div id="pathbar"></div>
+
+  <main id="panes">
+    <section class="pane" id="parent-pane"><div class="pane-title">parent</div><div class="pane-body" id="parent-body"></div></section>
+    <section class="pane" id="current-pane"><div class="pane-title">current</div><div class="pane-body" id="current-body"></div></section>
+    <section class="pane" id="preview-pane"><div class="pane-title">selection</div><div class="pane-body" id="preview-body"></div></section>
+  </main>
+
+  <!-- everything below exists only once there is something to put in it -->
+  <section class="pane wide" id="selected-pane" hidden>
+    <div class="pane-title">:selected:</div>
+    <div class="pane-body" id="selected-body"></div>
+  </section>
+
+  <section id="fit-section" hidden>
+    <div class="section-head">
+      <span id="fit-caption"></span>
+      <span class="actions" id="fit-actions"></span>
+    </div>
+    <div id="fit-plot"></div>
+  </section>
+
+  <section id="chromatogram-section" hidden>
+    <div class="section-head"><span>chromatograms</span><span class="actions" id="export-actions"></span></div>
+    <div id="chromatograms"></div>
+  </section>
+
+  <div id="settings-modal" hidden>
+    <div class="modal">
+      <div class="modal-title">analysis settings</div>
+      <label>m/z min <input id="mz_min" type="number" step="10" value="350"></label>
+      <label>m/z max <input id="mz_max" type="number" step="10" value="1200"></label>
+      <label>RT min (s) <input id="rt_min" type="number" step="10" value="0"></label>
+      <label>RT max (s, 0 = end) <input id="rt_max" type="number" step="10" value="0"></label>
+      <label>min intensity <input id="min_intensity" type="number" step="5" value="30"></label>
+      <label>frame stride <input id="frame_stride" type="number" step="1" min="1" value="1"></label>
+      <div class="modal-foot"><span class="hint">Enter saves · Esc cancels</span></div>
+    </div>
+  </div>
+
+  <footer id="statusbar"><span id="status"></span><span id="keys"></span></footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

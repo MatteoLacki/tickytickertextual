@@ -1,0 +1,195 @@
+/* Terminal appearance without a terminal: same palette and density as the
+   Textual app, but ordinary DOM, so images are just images. */
+:root {
+  --bg: #0d1117;
+  --panel: #161b22;
+  --panel-2: #1f2933;
+  --line: #27313d;
+  --text: #c9d1d9;
+  --dim: #6e7681;
+  --cyan: #8be9fd;
+  --blue: #58a6ff;
+  --amber: #ffb86c;
+  --red: #ff7b72;
+  --green: #7ee787;
+  --row: 1.45em;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.45 "DejaVu Sans Mono", "Fira Code", Menlo, Consolas, monospace;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#titlebar {
+  height: 22px;
+  background: var(--panel);
+  color: #d8dee9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5em;
+  position: relative;
+  flex: 0 0 auto;
+}
+#titlebar .title { font-weight: bold; }
+#titlebar .subtitle { color: var(--dim); }
+#titlebar .clock { position: absolute; right: 8px; color: var(--dim); }
+
+#pathbar {
+  background: var(--panel-2);
+  color: var(--cyan);
+  font-weight: bold;
+  padding: 0 8px;
+  height: 22px;
+  line-height: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 0 auto;
+}
+
+#panes {
+  display: grid;
+  grid-template-columns: 1fr 2fr 2fr;
+  gap: 4px;
+  padding: 4px;
+  flex: 0 0 auto;
+  height: 38vh;
+  min-height: 220px;
+}
+
+.pane {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+.pane.wide { margin: 0 4px 4px; }
+.pane-title {
+  color: var(--dim);
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+.pane-body { overflow: auto; padding: 2px 0; flex: 1 1 auto; }
+
+/* One row of a listing: dense, full-width, highlightable - like a TUI line. */
+.row {
+  display: flex;
+  gap: 0.75em;
+  padding: 0 6px;
+  line-height: var(--row);
+  white-space: nowrap;
+  cursor: default;
+}
+.row .grow { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.row .num { text-align: right; font-variant-numeric: tabular-nums; }
+.row.folder { color: var(--cyan); }
+.row.dataset { color: var(--text); }
+.row.hela { color: var(--blue); }
+.row.reference { color: var(--amber); font-weight: bold; }
+.row.cursor { background: #1f6feb; color: #ffffff; }
+.row.cursor .num, .row.cursor .dim { color: #e6edf3; }
+.row.marked::before { content: "✓ "; color: var(--green); }
+.row.unmarked::before { content: "  "; }
+.row .dim { color: var(--dim); }
+.row.header { color: var(--dim); border-bottom: 1px solid var(--line); cursor: default; }
+.row.header::before { content: "  "; }
+
+#selected-pane { flex: 0 1 auto; max-height: 26vh; }
+
+#fit-section, #chromatogram-section {
+  padding: 0 8px 8px;
+  overflow: auto;
+  flex: 0 1 auto;
+}
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--dim);
+  padding: 2px 0;
+}
+.actions { display: flex; gap: 1.2em; }
+.key { color: var(--amber); }
+.figure { display: flex; gap: 4px; align-items: stretch; }
+.figure .y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  color: var(--dim);
+  padding-bottom: 34px;
+  min-width: 4em;
+}
+.figure .axis-name { color: var(--cyan); }
+.figure .plot-area { min-width: 0; }
+#fit-plot img {
+  max-width: 100%;
+  max-height: 42vh;
+  image-rendering: pixelated;
+  border: 1px solid var(--line);
+  display: block;
+}
+.figure .x-axis { display: flex; justify-content: space-between; color: var(--dim); }
+.figure .legend { display: flex; gap: 1.4em; color: var(--dim); }
+.legend .c1 { color: var(--blue); }
+.legend .c2 { color: var(--amber); }
+.legend .c3 { color: var(--green); }
+.legend .c4 { color: #ffffff; }
+#chromatograms .chrom { margin-bottom: 6px; }
+#chromatograms .chrom .label { color: var(--dim); }
+#chromatograms svg { border: 1px solid var(--line); background: var(--bg); display: block; }
+
+#statusbar {
+  margin-top: auto;
+  height: 22px;
+  line-height: 22px;
+  background: var(--panel-2);
+  color: var(--dim);
+  padding: 0 8px;
+  display: flex;
+  justify-content: space-between;
+  gap: 2em;
+  flex: 0 0 auto;
+}
+#statusbar #keys { color: var(--dim); white-space: nowrap; overflow: hidden; }
+
+#settings-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#settings-modal[hidden] { display: none; }
+.modal {
+  background: var(--panel);
+  border: 1px solid var(--blue);
+  padding: 12px 16px;
+  min-width: 340px;
+}
+.modal-title { color: var(--cyan); font-weight: bold; margin-bottom: 8px; }
+.modal label { display: flex; justify-content: space-between; gap: 2em; line-height: 1.9; }
+.modal input {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font: inherit;
+  width: 9em;
+  padding: 0 4px;
+}
+.modal-foot { margin-top: 10px; }
+.hint { color: var(--dim); }
+.error { color: var(--red); }
+.busy { color: var(--amber); }
