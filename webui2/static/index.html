@@ -22,23 +22,27 @@
   </main>
 
   <!-- everything below exists only once there is something to put in it -->
-  <section class="pane wide" id="selected-pane" hidden>
-    <div class="pane-title">:selected:</div>
-    <div class="pane-body" id="selected-body"></div>
-  </section>
+  <div id="scroll">
+    <div id="lower">
+      <section class="pane" id="selected-pane" hidden>
+        <div class="pane-title">:selected:</div>
+        <div class="pane-body" id="selected-body"></div>
+      </section>
 
-  <section id="fit-section" hidden>
-    <div class="section-head">
-      <span id="fit-caption"></span>
-      <span class="actions" id="fit-actions"></span>
+      <section id="fit-section" hidden>
+        <div class="section-head">
+          <span id="fit-caption"></span>
+          <span class="actions" id="fit-actions"></span>
+        </div>
+        <div id="fit-plot"></div>
+      </section>
     </div>
-    <div id="fit-plot"></div>
-  </section>
 
-  <section id="chromatogram-section" hidden>
-    <div class="section-head"><span>chromatograms</span><span class="actions" id="export-actions"></span></div>
-    <div id="chromatograms"></div>
-  </section>
+    <section id="chromatogram-section" hidden>
+      <div class="section-head"><span>chromatograms</span><span class="actions" id="export-actions"></span></div>
+      <div id="chromatograms"></div>
+    </section>
+  </div>
 
   <div id="settings-modal" hidden>
     <div class="modal">
