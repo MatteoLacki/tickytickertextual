@@ -17,6 +17,8 @@ const state = {
   ticRows: [],
   busy: null,
   modal: false,
+  generation: 0,
+  pickedMeta: {},
 };
 
 const $ = (id) => document.getElementById(id);
@@ -98,8 +100,8 @@ function renderPanes() {
         ? [{ text: `${entry.name}/`, cls: "grow" }]
         : [
             { text: entry.name, cls: "grow" },
-            { text: entry.gradient, cls: "num dim", width: "5em" },
-            { text: entry.volume, cls: "num dim", width: "5em" },
+            { text: entry.gradient ?? "…", cls: "num dim", width: "5em" },
+            { text: entry.volume ?? "…", cls: "num dim", width: "5em" },
           ];
     const element = row(classes.join(" "), cells);
     element.onclick = () => { state.cursor = index; renderPanes(); };
@@ -132,6 +134,12 @@ async function renderPreview() {
       body.appendChild(row("dim", [{ text: "empty directory", cls: "grow" }]));
     }
     return;
+  }
+  if (entry.description === undefined) {
+    body.appendChild(row("dim", [{ text: "reading metadata…", cls: "grow" }]));
+    await metadataFor(entry);
+    if (state.entries[state.cursor] !== entry) return;  // cursor moved on
+    body.innerHTML = "";
   }
   const fields = [
     ["Description", entry.description || "unavailable"],
@@ -211,6 +219,9 @@ async function load(path) {
     ...listing.datasets.map((d) => ({ kind: "dataset", ...d })),
   ];
   state.cursor = 0;
+  state.generation += 1;
+  renderPanes();              // draw straight away, with "…" where metadata is missing
+
   state.parentEntries = [];
   if (listing.parent) {
     const up = await api(`/api/ls?path=${encodeURIComponent(listing.parent)}`);
@@ -218,8 +229,44 @@ async function load(path) {
       ...up.folders.map((f) => ({ kind: "folder", ...f })),
       ...up.datasets.map((d) => ({ kind: "dataset", ...d })),
     ];
+    renderPanes();
   }
-  renderPanes();
+  fillMetadata(state.generation);
+}
+
+/* Metadata arrives in small batches after the folder is already on screen, and
+   stops as soon as the user has navigated somewhere else. */
+async function fillMetadata(generation) {
+  const pending = () =>
+    state.entries.filter((e) => e.kind === "dataset" && e.description === undefined);
+  while (generation === state.generation) {
+    const batch = pending().slice(0, 8);
+    if (!batch.length) return;
+    const { datasets } = await api("/api/meta", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: batch.map((e) => e.path) }),
+    });
+    if (generation !== state.generation) return;
+    for (const meta of datasets) {
+      const entry = state.entries.find((e) => e.path === meta.path);
+      if (entry) Object.assign(entry, meta);
+      if (state.pickedMeta[meta.path]) state.pickedMeta[meta.path] = meta;
+    }
+    renderPanes();
+  }
+}
+
+/* The cursor must never wait for a background batch to reach it. */
+async function metadataFor(entry) {
+  if (entry.kind !== "dataset" || entry.description !== undefined) return entry;
+  const { datasets } = await api("/api/meta", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ paths: [entry.path] }),
+  });
+  Object.assign(entry, datasets[0]);
+  return entry;
 }
 
 async function open(path) { await load(path); }
@@ -228,12 +275,13 @@ async function activate() {
   const entry = state.entries[state.cursor];
   if (!entry) return;
   if (entry.kind === "folder") await open(entry.path);
-  else toggleSelect();
+  else await toggleSelect();
 }
 
-function toggleSelect() {
+async function toggleSelect() {
   const entry = state.entries[state.cursor];
   if (!entry || entry.kind !== "dataset") return;
+  await metadataFor(entry);   // can't judge HeLa or usability without it
   if (!entry.usable) {
     setStatus(`Cannot select ${entry.name}: Gradient or Volume is NA`, "error");
     return;
@@ -410,7 +458,7 @@ document.addEventListener("keydown", async (event) => {
     else setStatus("Already at the configured root");
     return;
   }
-  else if (key === " ") { event.preventDefault(); toggleSelect(); return; }
+  else if (key === " ") { event.preventDefault(); await toggleSelect(); return; }
   else if (key === "s" && state.picked.length) { openSettings(); return; }
   else if (key === "f" && state.picked.length) { await startFit(); return; }
   else if (key === "a" && state.fitLine) { await acceptFit(); return; }

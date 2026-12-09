@@ -305,16 +305,21 @@ def api_root() -> dict:
 
 @app.get("/api/ls")
 def api_ls(path: str | None = None) -> dict:
+    """Names only. Reading SampleInfo.xml and opening analysis.tdf costs ~9 ms
+    per dataset, which is half a second for a folder of 45 - so metadata is
+    fetched on demand through /api/meta instead, as the cursor reaches it."""
     target = safe_path(path)
     folders, datasets = [], []
     try:
         for entry in sorted(target.iterdir()):
             if not entry.is_dir() or entry.name.startswith("."):
                 continue
+            entry_info = {"path": str(entry), "name": entry.name}
             if entry.suffix == ".d":
-                datasets.append(dataset_metadata(entry))
+                cached = _metadata_cache.get(str(entry))
+                datasets.append(cached if cached is not None else entry_info)
             else:
-                folders.append({"path": str(entry), "name": entry.name})
+                folders.append(entry_info)
     except OSError as error:
         raise HTTPException(400, str(error))
     return {
@@ -322,6 +327,14 @@ def api_ls(path: str | None = None) -> dict:
         "parent": None if target == ROOT else str(target.parent),
         "folders": folders,
         "datasets": datasets,
+    }
+
+
+@app.post("/api/meta")
+def api_meta(payload: dict) -> dict:
+    """Metadata for the handful of datasets the UI actually needs right now."""
+    return {
+        "datasets": [dataset_metadata(safe_path(raw)) for raw in payload.get("paths", [])[:64]]
     }
 
 
