@@ -71,8 +71,10 @@ function renderPanes() {
   parent.innerHTML = "";
   if (state.cwd === state.root) {
     const note = document.createElement("div");
-    note.className = "row";
-    note.innerHTML = `<span class="grow dim">configured root<br>${state.root}<br><br>Navigation is confined to this tree.</span>`;
+    note.className = "note";
+    note.innerHTML =
+      `configured root<br><span class="root-path">${state.root}</span>`
+      + `<br><br>Navigation is confined to this tree.`;
     parent.appendChild(note);
   } else {
     for (const entry of state.parentEntries) {
@@ -104,7 +106,7 @@ function renderPanes() {
             { text: entry.volume ?? "…", cls: "num dim", width: "5em" },
           ];
     const element = row(classes.join(" "), cells);
-    element.onclick = () => { state.cursor = index; renderPanes(); };
+    element.onclick = () => { state.cursor = index; renderPanes(); syncCursorMetadata(); };
     element.ondblclick = () => activate();
     current.appendChild(element);
   });
@@ -136,10 +138,9 @@ async function renderPreview() {
     return;
   }
   if (entry.description === undefined) {
+    // syncCursorMetadata() is fetching this row; it repaints when it lands.
     body.appendChild(row("dim", [{ text: "reading metadata…", cls: "grow" }]));
-    await metadataFor(entry);
-    if (state.entries[state.cursor] !== entry) return;  // cursor moved on
-    body.innerHTML = "";
+    return;
   }
   const fields = [
     ["Description", entry.description || "unavailable"],
@@ -231,33 +232,11 @@ async function load(path) {
     ];
     renderPanes();
   }
-  fillMetadata(state.generation);
+  syncCursorMetadata();
 }
 
-/* Metadata arrives in small batches after the folder is already on screen, and
-   stops as soon as the user has navigated somewhere else. */
-async function fillMetadata(generation) {
-  const pending = () =>
-    state.entries.filter((e) => e.kind === "dataset" && e.description === undefined);
-  while (generation === state.generation) {
-    const batch = pending().slice(0, 8);
-    if (!batch.length) return;
-    const { datasets } = await api("/api/meta", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paths: batch.map((e) => e.path) }),
-    });
-    if (generation !== state.generation) return;
-    for (const meta of datasets) {
-      const entry = state.entries.find((e) => e.path === meta.path);
-      if (entry) Object.assign(entry, meta);
-      if (state.pickedMeta[meta.path]) state.pickedMeta[meta.path] = meta;
-    }
-    renderPanes();
-  }
-}
-
-/* The cursor must never wait for a background batch to reach it. */
+/* The only datasets ever read are the one under the cursor and the ones put
+   into :selected:. Nothing is read for rows merely on screen. */
 async function metadataFor(entry) {
   if (entry.kind !== "dataset" || entry.description !== undefined) return entry;
   const { datasets } = await api("/api/meta", {
@@ -267,6 +246,16 @@ async function metadataFor(entry) {
   });
   Object.assign(entry, datasets[0]);
   return entry;
+}
+
+async function syncCursorMetadata() {
+  const entry = state.entries[state.cursor];
+  if (!entry || entry.kind !== "dataset" || entry.description !== undefined) return;
+  const generation = state.generation;
+  await metadataFor(entry);
+  // Ignore it if the user has moved on; otherwise repaint once, now that this
+  // one row knows its gradient and volume.
+  if (generation === state.generation && state.entries[state.cursor] === entry) renderPanes();
 }
 
 async function open(path) { await load(path); }
@@ -467,6 +456,7 @@ document.addEventListener("keydown", async (event) => {
   else return;
   event.preventDefault();
   renderPanes();
+  syncCursorMetadata();
 });
 
 setInterval(() => {

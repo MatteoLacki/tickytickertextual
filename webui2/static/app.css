@@ -91,8 +91,21 @@ body {
   line-height: var(--row);
   white-space: nowrap;
   cursor: default;
+  overflow: hidden;
 }
-.row .grow { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+/* min-width:0 is what actually lets a flex item ellipsize instead of
+   pushing past the pane's edge. */
+.row .grow { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* The root note is prose, not a listing row: it wraps and breaks long paths. */
+.note {
+  padding: 2px 6px;
+  color: var(--dim);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.note .root-path { color: var(--text); }
 .row .num { text-align: right; font-variant-numeric: tabular-nums; }
 .row.folder { color: var(--cyan); }
 .row.dataset { color: var(--text); }
