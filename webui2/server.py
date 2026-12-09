@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import re
 import sqlite3
 import threading
 import uuid
@@ -163,15 +164,36 @@ class Job:
     progress: float = 0.0
 
 
+_FRAMES_DONE = re.compile(r"Processed (\d+)/(\d+) MS1 frames")
+
+
+def frame_fraction(text: str) -> float | None:
+    """charge_regions reports "Processed n/m MS1 frames" as it works through a
+    dataset; that is what lets the bar move within one dataset, not just
+    between them."""
+    match = _FRAMES_DONE.search(text)
+    if match is None:
+        return None
+    done, total = int(match.group(1)), int(match.group(2))
+    return done / total if total else None
+
+
 def run_fit_job(job: Job, dataset: Path, settings: dict) -> None:
+    def on_progress(text: str) -> None:
+        job.message = text
+        fraction = frame_fraction(text)
+        if fraction is not None:
+            job.progress = fraction
+
     try:
         job.fit = charge_regions.analyse(
             dataset,
             mz_min=settings["mz_min"], mz_max=settings["mz_max"],
             min_intensity=settings["min_intensity"], frame_stride=settings["frame_stride"],
             rt_min=settings["rt_min"], rt_max=settings["rt_max"],
-            progress=lambda text: setattr(job, "message", text),
+            progress=on_progress,
         )
+        job.progress = 1.0
         job.message = f"fitted in {job.fit.runtime_seconds:.1f}s"
     except Exception as error:
         job.error = f"{type(error).__name__}: {error}"
@@ -182,8 +204,16 @@ def run_fit_job(job: Job, dataset: Path, settings: dict) -> None:
 def run_tic_job(job: Job, datasets: list[Path], line: dict, settings: dict) -> None:
     try:
         for index, dataset in enumerate(datasets):
-            job.progress = index / len(datasets)
+            share = 1 / len(datasets)
+            job.progress = index * share
             job.message = f"{dataset.name} ({index + 1}/{len(datasets)})"
+
+            def on_progress(text: str, index: int = index, dataset: Path = dataset) -> None:
+                fraction = frame_fraction(text)
+                if fraction is not None:
+                    job.progress = index * share + fraction * share
+                job.message = f"{dataset.name} ({index + 1}/{len(datasets)}) · {text}"
+
             try:
                 job.tics[str(dataset)] = charge_regions.analyse_line_tic(
                     dataset,
@@ -192,6 +222,7 @@ def run_tic_job(job: Job, datasets: list[Path], line: dict, settings: dict) -> N
                     min_intensity=settings["min_intensity"],
                     frame_stride=settings["frame_stride"],
                     rt_min=settings["rt_min"], rt_max=settings["rt_max"],
+                    progress=on_progress,
                 )
             except Exception as error:
                 job.tics[str(dataset)] = f"{type(error).__name__}: {error}"

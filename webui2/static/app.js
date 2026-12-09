@@ -31,6 +31,11 @@ const api = async (url, options) => {
   return response.json();
 };
 
+function bar(fraction, width = 20) {
+  const filled = Math.max(0, Math.min(width, Math.round((fraction || 0) * width)));
+  return "▓".repeat(filled) + "░".repeat(width - filled) + ` ${Math.round((fraction || 0) * 100)}%`;
+}
+
 function setStatus(text, cls = "") {
   $("status").className = cls;
   $("status").textContent = text;
@@ -51,10 +56,10 @@ function actions() {
 }
 
 function renderActions() {
-  const bar = $("actionbar");
-  bar.innerHTML = "";
+  const container = $("actionbar");
+  container.innerHTML = "";
   const available = actions();
-  bar.hidden = !available.length;
+  container.hidden = !available.length;
   for (const action of available) {
     const button = document.createElement("button");
     button.className = action.primary ? "action primary" : "action";
@@ -63,7 +68,7 @@ function renderActions() {
       if (state.busy) return;
       try { await action.run(); } catch (error) { setStatus(String(error), "error"); }
     };
-    bar.appendChild(button);
+    container.appendChild(button);
   }
 }
 
@@ -429,7 +434,7 @@ async function poll(jobId, onUpdate) {
     const job = await api(`/api/job/${jobId}`);
     onUpdate(job);
     if (job.done) return job;
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await new Promise((resolve) => setTimeout(resolve, 250));
   }
 }
 
@@ -456,7 +461,7 @@ async function startFit() {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
     });
     var job = started;
-    done = await poll(job, (j) => setStatus(j.message, "busy"));
+    done = await poll(job, (j) => setStatus(`${bar(j.progress)}  ${j.message}`, "busy"));
   } finally {
     state.busy = null;   // a failed request must not wedge every other key
   }
@@ -515,7 +520,7 @@ async function acceptFit() {
     state.ticJob = job;
     done = await poll(job, (j) => {
       state.ticRows = j.results || [];
-      setStatus(`${j.message}  ${"▓".repeat(Math.round(j.progress * 20)).padEnd(20, "░")}`, "busy");
+      setStatus(`${bar(j.progress)}  ${j.message}`, "busy");
       renderSelected();
     });
   } finally {
