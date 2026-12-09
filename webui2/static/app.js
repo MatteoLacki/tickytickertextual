@@ -36,6 +36,37 @@ function setStatus(text, cls = "") {
   $("status").textContent = text;
 }
 
+function actions() {
+  const list = [];
+  if (state.picked.length) list.push({ key: "s", label: "settings", run: openSettings });
+  if (state.picked.some(isHela) && !state.fitLine)
+    list.push({ key: "f", label: "estimate charge split", run: startFit, primary: true });
+  if (state.fitLine && !state.ticRows.length)
+    list.push(
+      { key: "a", label: "accept and split TICs", run: acceptFit, primary: true },
+      { key: "d", label: "discard fit", run: discardFit },
+    );
+  if (state.ticRows.length) list.push({ key: "e", label: "export .tsv", run: exportTsv });
+  return list;
+}
+
+function renderActions() {
+  const bar = $("actionbar");
+  bar.innerHTML = "";
+  const available = actions();
+  bar.hidden = !available.length;
+  for (const action of available) {
+    const button = document.createElement("button");
+    button.className = action.primary ? "action primary" : "action";
+    button.innerHTML = `<span class="key">${action.key}</span> ${action.label}`;
+    button.onclick = async () => {
+      if (state.busy) return;
+      try { await action.run(); } catch (error) { setStatus(String(error), "error"); }
+    };
+    bar.appendChild(button);
+  }
+}
+
 function keyHints() {
   const hints =
     state.focusPane === "selected"
@@ -43,10 +74,6 @@ function keyHints() {
          ["x/Del", "remove"], ["Ctrl+↑", "back to files"]]
       : [["j/k ↑↓", "move"], ["l/→/Enter", "open"], ["h/←", "up"], ["space", "select"]];
   if (state.picked.length && state.focusPane === "current") hints.push(["Ctrl+↓", ":selected:"]);
-  if (state.picked.length) hints.push(["s", "settings"]);
-  if (state.picked.some((p) => isHela(p))) hints.push(["f", "fit"]);
-  if (state.fitLine && !state.ticJob) hints.push(["a", "accept"], ["d", "discard"]);
-  if (state.ticRows.length) hints.push(["e", "export"]);
   $("keys").innerHTML = hints
     .map(([k, label]) => `<span class="key">${k}</span> ${label}`)
     .join("  ·  ");
@@ -134,6 +161,7 @@ function renderPanes() {
 
   renderPreview();
   renderSelected();
+  renderActions();
   keyHints();
 }
 
@@ -208,7 +236,8 @@ function renderSelected() {
   body.appendChild(row("header", header));
 
   state.picked.forEach((path, index) => {
-    const meta = state.pickedMeta[path];
+    // Never let one unknown row throw and take the whole render with it.
+    const meta = state.pickedMeta[path] || { name: path.split("/").pop(), description: "…" };
     const result = state.ticRows.find((r) => r.path === path);
     const hela = isHela(path);
     const classes = ["dataset"];
@@ -405,16 +434,32 @@ async function poll(jobId, onUpdate) {
 }
 
 async function startFit() {
-  if (!state.reference) { setStatus("No HeLa reference selected", "error"); return; }
+  if (!state.reference) {
+    // A HeLa marked in :selected: after the fact never became the reference.
+    const helas = state.picked.filter(isHela);
+    if (helas.length === 1) state.reference = helas[0];
+    else if (helas.length > 1) {
+      setStatus("Several HeLa runs — highlight one in :selected: and press Enter", "error");
+      return;
+    } else {
+      setStatus("No HeLa among the selected datasets — mark one with space in :selected:", "error");
+      return;
+    }
+  }
   const payload = { dataset: state.reference, settings: settingsPayload() };
   payload.settings.rt_max = payload.settings.rt_max === Infinity ? 1e30 : payload.settings.rt_max;
   state.busy = "fit";
   setStatus("fitting…", "busy");
-  const { job } = await api("/api/fit", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-  });
-  const done = await poll(job, (j) => setStatus(j.message, "busy"));
-  state.busy = null;
+  let done;
+  try {
+    const { job: started } = await api("/api/fit", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    });
+    var job = started;
+    done = await poll(job, (j) => setStatus(j.message, "busy"));
+  } finally {
+    state.busy = null;   // a failed request must not wedge every other key
+  }
   if (done.error) { setStatus(done.error, "error"); return; }
   state.fitJob = job;
   state.fitLine = done.line;
@@ -422,7 +467,6 @@ async function startFit() {
   $("fit-caption").textContent =
     `separator  intercept ${done.line.intercept.toFixed(4)} · slope ${done.line.slope.toFixed(6)} · `
     + `${done.frames} MS1 frames · ${done.runtime.toFixed(1)}s`;
-  $("fit-actions").innerHTML = `<span class="key">a</span> accept · <span class="key">d</span> discard`;
   const a = done.axes;
   $("fit-plot").innerHTML = `
     <div class="figure">
@@ -444,7 +488,8 @@ async function startFit() {
         </div>
       </div>
     </div>`;
-  setStatus("fit ready — a to accept, d to discard");
+  setStatus("fit ready");
+  renderActions();
   keyHints();
 }
 
@@ -452,6 +497,7 @@ function discardFit() {
   state.fitJob = state.fitLine = null;
   $("fit-section").hidden = true;
   setStatus("fit discarded");
+  renderActions();
   keyHints();
 }
 
@@ -459,23 +505,26 @@ async function acceptFit() {
   if (!state.fitJob) return;
   state.busy = "tic";
   setStatus("splitting TICs…", "busy");
-  const { job } = await api("/api/tic", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ fit_job: state.fitJob, datasets: state.picked }),
-  });
-  state.ticJob = job;
-  const done = await poll(job, (j) => {
-    state.ticRows = j.results || [];
-    setStatus(`${j.message}  ${"▓".repeat(Math.round(j.progress * 20)).padEnd(20, "░")}`, "busy");
-    renderSelected();
-  });
-  state.busy = null;
+  let job, done;
+  try {
+    ({ job } = await api("/api/tic", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fit_job: state.fitJob, datasets: state.picked }),
+    }));
+    state.ticJob = job;
+    done = await poll(job, (j) => {
+      state.ticRows = j.results || [];
+      setStatus(`${j.message}  ${"▓".repeat(Math.round(j.progress * 20)).padEnd(20, "░")}`, "busy");
+      renderSelected();
+    });
+  } finally {
+    state.busy = null;
+  }
   state.ticRows = done.results || [];
   renderSelected();
   if (done.error) { setStatus(done.error, "error"); return; }
   $("chromatogram-section").hidden = false;
-  $("export-actions").innerHTML = `<span class="key">e</span> export .tsv`;
   const container = $("chromatograms");
   container.innerHTML = "";
   for (const r of state.ticRows) {
@@ -488,6 +537,7 @@ async function acceptFit() {
     container.appendChild(block);
   }
   setStatus("done");
+  renderActions();
   keyHints();
 }
 
@@ -533,12 +583,13 @@ document.addEventListener("keydown", async (event) => {
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return;  // leave real browser shortcuts alone
 
-  // Keys that work whichever pane has focus.
-  if (key === "s" && state.picked.length) { mine(); openSettings(); return; }
-  if (key === "f" && state.picked.length) { mine(); await startFit(); return; }
-  if (key === "a" && state.fitLine) { mine(); await acceptFit(); return; }
-  if (key === "d" && state.fitLine) { mine(); discardFit(); return; }
-  if (key === "e" && state.ticRows.length) { mine(); exportTsv(); return; }
+  // Keys that work whichever pane has focus, from the same table as the buttons.
+  const action = actions().find((candidate) => candidate.key === key);
+  if (action) {
+    mine();
+    try { await action.run(); } catch (error) { setStatus(String(error), "error"); }
+    return;
+  }
 
   if (state.focusPane === "selected") {
     const lastRow = state.picked.length - 1;

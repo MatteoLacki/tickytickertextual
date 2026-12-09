@@ -166,8 +166,34 @@ body {
 #chromatograms .chrom .label { color: var(--dim); }
 #chromatograms svg { border: 1px solid var(--line); background: var(--bg); display: block; }
 
-#statusbar {
+#actionbar {
+  display: flex;
+  gap: 6px;
+  padding: 4px 8px;
   margin-top: auto;
+  flex: 0 0 auto;
+}
+#actionbar[hidden] { display: none; }
+.action {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 2px 10px;
+  cursor: pointer;
+}
+.action:hover { background: var(--panel-2); border-color: var(--blue); }
+.action.primary { border-color: var(--amber); color: var(--amber); }
+.action.primary:hover { background: #2a2016; }
+.action .key {
+  color: var(--amber);
+  border: 1px solid var(--line);
+  padding: 0 4px;
+  margin-right: 6px;
+}
+.action.primary .key { color: var(--bg); background: var(--amber); border-color: var(--amber); }
+
+#statusbar {
   height: 22px;
   line-height: 22px;
   background: var(--panel-2);
