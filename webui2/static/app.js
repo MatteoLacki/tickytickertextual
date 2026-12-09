@@ -22,6 +22,9 @@ const state = {
   focusPane: "current",   // "current" | "selected"
   selCursor: 0,
   helaOverride: {},       // path -> bool, when the auto-detection is wrong
+  combined: false,        // one shared-scale chromatogram, or one per dataset
+  view: "fit",            // which picture the right-hand panel is showing
+  fitInfo: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -51,7 +54,14 @@ function actions() {
       { key: "a", label: "accept and split TICs", run: acceptFit, primary: true },
       { key: "d", label: "discard fit", run: discardFit },
     );
-  if (state.ticRows.length) list.push({ key: "e", label: "export .tsv", run: exportTsv });
+  if (state.ticRows.length)
+    list.push(
+      { key: "c",
+        label: state.combined ? "separate chromatograms" : "one shared scale",
+        run: toggleCombined },
+      { key: "e", label: "export table .tsv", run: exportTsv },
+      { key: "r", label: "export raw .tsv", run: exportRaw },
+    );
   return list;
 }
 
@@ -166,6 +176,7 @@ function renderPanes() {
 
   renderPreview();
   renderSelected();
+  renderView();
   renderActions();
   keyHints();
 }
@@ -287,10 +298,9 @@ function selectedPath() {
 }
 
 function invalidateResults() {
-  state.fitJob = state.fitLine = state.ticJob = null;
+  state.fitJob = state.fitLine = state.ticJob = state.fitInfo = null;
   state.ticRows = [];
-  $("fit-section").hidden = true;
-  $("chromatogram-section").hidden = true;
+  renderView();
 }
 
 function removeSelected() {
@@ -404,10 +414,9 @@ async function toggleSelect() {
     if (!state.reference && entry.hela) state.reference = entry.path;
   }
   // Any change to the batch invalidates results computed for the old one.
-  state.fitJob = state.fitLine = state.ticJob = null;
+  state.fitJob = state.fitLine = state.ticJob = state.fitInfo = null;
   state.ticRows = [];
-  $("fit-section").hidden = true;
-  $("chromatogram-section").hidden = true;
+  renderView();
   if (state.cursor < state.entries.length - 1) state.cursor += 1;
   renderPanes();
   setStatus(`${state.picked.length} selected`);
@@ -468,39 +477,19 @@ async function startFit() {
   if (done.error) { setStatus(done.error, "error"); return; }
   state.fitJob = job;
   state.fitLine = done.line;
-  $("fit-section").hidden = false;
-  $("fit-caption").textContent =
-    `separator  intercept ${done.line.intercept.toFixed(4)} · slope ${done.line.slope.toFixed(6)} · `
-    + `${done.frames} MS1 frames · ${done.runtime.toFixed(1)}s`;
-  const a = done.axes;
-  $("fit-plot").innerHTML = `
-    <div class="figure">
-      <div class="y-axis">
-        <span>${a.mobility_max.toFixed(2)}</span>
-        <span class="axis-name">1/K0</span>
-        <span>${a.mobility_min.toFixed(2)}</span>
-      </div>
-      <div class="plot-area">
-        <img src="/api/plot/charge/${job}.png" alt="dominant charge per m/z and mobility cell">
-        <div class="x-axis">
-          <span>${a.mz_min.toFixed(0)}</span>
-          <span class="axis-name">m/z</span>
-          <span>${a.mz_max.toFixed(0)}</span>
-        </div>
-        <div class="legend">
-          <span class="c1">■ 1+</span><span class="c2">■ 2+</span><span class="c3">■ 3+</span>
-          <span class="c4">▬ fitted separator</span>
-        </div>
-      </div>
-    </div>`;
+  state.fitInfo = {
+    job, line: done.line, frames: done.frames, runtime: done.runtime, axes: done.axes,
+  };
+  state.view = "fit";
+  renderView();
   setStatus("fit ready");
   renderActions();
   keyHints();
 }
 
 function discardFit() {
-  state.fitJob = state.fitLine = null;
-  $("fit-section").hidden = true;
+  state.fitJob = state.fitLine = state.fitInfo = null;
+  renderView();
   setStatus("fit discarded");
   renderActions();
   keyHints();
@@ -529,18 +518,8 @@ async function acceptFit() {
   state.ticRows = done.results || [];
   renderSelected();
   if (done.error) { setStatus(done.error, "error"); return; }
-  $("chromatogram-section").hidden = false;
-  const container = $("chromatograms");
-  container.innerHTML = "";
-  for (const r of state.ticRows) {
-    if (r.qq === undefined) continue;
-    const block = document.createElement("div");
-    block.className = "chrom";
-    block.innerHTML =
-      `<div class="label">${r.name} — ${r.description}<span class="axis-name"> · x: retention time (min)</span></div>`
-      + `<img src="/api/plot/chromatogram/${job}.svg?dataset=${encodeURIComponent(r.path)}" alt="chromatogram">`;
-    container.appendChild(block);
-  }
+  state.view = "chromatograms";   // the new pictures are what you want to see
+  renderView();
   setStatus("done");
   renderActions();
   keyHints();
@@ -549,6 +528,107 @@ async function acceptFit() {
 function exportTsv() {
   if (!state.ticJob) return;
   window.location = `/api/export/${state.ticJob}.tsv`;
+}
+
+function exportRaw() {
+  if (!state.ticJob) return;
+  window.location = `/api/export/${state.ticJob}/raw.tsv`;
+}
+
+function toggleCombined() {
+  state.combined = !state.combined;
+  renderView();
+  renderActions();
+  setStatus(state.combined ? "one shared y scale" : "one plot per dataset");
+}
+
+function availableViews() {
+  const views = [];
+  if (state.fitInfo) views.push({ id: "fit", label: "charge separator" });
+  if (state.ticRows.some((r) => r.qq !== undefined))
+    views.push({ id: "chromatograms", label: "chromatograms" });
+  return views;
+}
+
+function renderView() {
+  const panel = $("view-panel");
+  const views = availableViews();
+  panel.hidden = !views.length;
+  if (!views.length) return;
+  if (!views.some((v) => v.id === state.view)) state.view = views[0].id;
+
+  const tabs = $("view-tabs");
+  tabs.innerHTML = "";
+  for (const view of views) {
+    const tab = document.createElement("button");
+    tab.className = view.id === state.view ? "tab active" : "tab";
+    tab.textContent = view.label;
+    tab.onclick = () => { state.view = view.id; renderView(); renderActions(); };
+    tabs.appendChild(tab);
+  }
+  if (state.view === "chromatograms") {
+    const toggle = document.createElement("button");
+    toggle.className = "tab toggle";
+    toggle.textContent = state.combined ? "one per dataset" : "one shared scale";
+    toggle.onclick = toggleCombined;
+    tabs.appendChild(toggle);
+  }
+
+  const body = $("view-body");
+  body.innerHTML = "";
+  if (state.view === "fit") renderFit(body);
+  else renderChromatograms(body);
+}
+
+function renderFit(body) {
+  const { job, line, frames, runtime, axes } = state.fitInfo;
+  body.innerHTML = `
+    <div class="caption">separator  intercept ${line.intercept.toFixed(4)} ·
+      slope ${line.slope.toFixed(6)} · ${frames} MS1 frames · ${runtime.toFixed(1)}s</div>
+    <div class="figure">
+      <div class="y-axis">
+        <span>${axes.mobility_max.toFixed(2)}</span>
+        <span class="axis-name">1/K0</span>
+        <span>${axes.mobility_min.toFixed(2)}</span>
+      </div>
+      <div class="plot-area">
+        <img src="/api/plot/charge/${job}.png" alt="dominant charge per m/z and mobility cell">
+        <div class="x-axis">
+          <span>${axes.mz_min.toFixed(0)}</span>
+          <span class="axis-name">m/z</span>
+          <span>${axes.mz_max.toFixed(0)}</span>
+        </div>
+        <div class="legend">
+          <span class="c1">■ 1+</span><span class="c2">■ 2+</span><span class="c3">■ 3+</span>
+          <span class="c4">▬ fitted separator</span>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderChromatograms(body) {
+  const container = document.createElement("div");
+  container.id = "chromatograms";
+  container.className = state.combined ? "single" : "";
+  body.appendChild(container);
+
+  if (state.combined) {
+    container.innerHTML =
+      `<div class="chrom"><div class="label">all datasets, shared y scale`
+      + `<span class="axis-name"> · x: retention time (min)</span></div>`
+      + `<img src="/api/plot/chromatograms/${state.ticJob}.svg" alt="combined chromatogram"></div>`;
+    return;
+  }
+  for (const r of state.ticRows) {
+    if (r.qq === undefined) continue;
+    const block = document.createElement("div");
+    block.className = "chrom";
+    block.innerHTML =
+      `<div class="label">${r.name} — ${r.description}`
+      + `<span class="axis-name"> · x: retention time (min)</span></div>`
+      + `<img src="/api/plot/chromatogram/${state.ticJob}.svg?dataset=${encodeURIComponent(r.path)}" alt="chromatogram">`;
+    container.appendChild(block);
+  }
 }
 
 // ------------------------------------------------------------------ keyboard

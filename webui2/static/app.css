@@ -84,9 +84,11 @@ body {
   border-bottom: 1px solid var(--line);
   flex: 0 0 auto;
 }
-.pane-body { overflow: auto; padding: 2px 0; flex: 1 1 auto; }
+.pane-body { overflow: auto; padding: 2px 0; flex: 1 1 auto; min-width: 0; }
 
-/* One row of a listing: dense, full-width, highlightable - like a TUI line. */
+/* One row of a listing: dense, full-width, highlightable - like a TUI line.
+   Rows take their natural width and the pane scrolls horizontally, so zooming
+   in moves content out of view rather than cutting it off for good. */
 .row {
   display: flex;
   gap: 0.75em;
@@ -94,12 +96,10 @@ body {
   line-height: var(--row);
   white-space: nowrap;
   cursor: default;
-  overflow: hidden;
+  width: max-content;
+  min-width: 100%;
 }
-/* min-width:0 is what actually lets a flex item ellipsize instead of
-   pushing past the pane's edge. */
-.row .grow { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row .grow { flex: 1 0 auto; }
 
 /* The root note is prose, not a listing row: it wraps and breaks long paths. */
 .note {
@@ -122,49 +122,42 @@ body {
 .row.header { color: var(--dim); border-bottom: 1px solid var(--line); cursor: default; }
 .row.header::before { content: "  "; }
 
-/* Everything under the three panes scrolls as one region, so a tall listing
-   can never squeeze the plot down to nothing. */
-#scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-/* The worklist and the fit sit side by side; the worklist is the narrower
-   of the two, since the picture is the thing worth the space. */
+/* The worklist and the picture panel sit side by side and fill what is left
+   of the window, so no picture is ever below the fold. */
 #lower {
   display: flex;
-  align-items: stretch;      /* both windows share one height */
+  align-items: stretch;
   gap: 4px;
-  padding: 0 4px;
-  height: 46vh;
-  min-height: 240px;
+  padding: 0 4px 4px;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 /* The fit window is as wide as the caption across its top, and the picture
    fills it exactly; :selected: takes whatever is left. */
 #lower > #selected-pane { flex: 1 1 auto; min-width: 12em; margin: 0; }
-#lower > #fit-section {
-  flex: 0 0 auto;
-  width: max-content;
-  max-width: 62%;
-  min-width: 0;
-  border: 1px solid var(--line);
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-#fit-section .section-head {
-  border-bottom: 1px solid var(--line);
-  padding: 0 6px;
-}
-#fit-plot { padding: 4px; flex: 1 1 auto; min-height: 0; }
-#lower > #fit-section[hidden] { display: none; }
+#lower > #view-panel { flex: 1 1 58%; min-width: 0; }
+#lower > #view-panel[hidden] { display: none; }
 #lower > #selected-pane[hidden] { display: none; }
 
-
-#fit-section, #chromatogram-section {
-  padding: 0 8px 8px;
+/* Tabs live in the panel's title bar: one per picture that exists. */
+#view-tabs { display: flex; gap: 2px; padding: 0; }
+.tab {
+  font: inherit;
+  color: var(--dim);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 0 10px;
+  cursor: pointer;
 }
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--cyan); border-bottom-color: var(--cyan); }
+.tab.toggle { margin-left: auto; color: var(--amber); }
+#view-body { padding: 4px 6px; display: flex; flex-direction: column; }
+#view-body .caption { color: var(--dim); padding-bottom: 2px; }
+
+
+
 .section-head {
   display: flex;
   justify-content: space-between;
@@ -191,7 +184,7 @@ body {
   display: flex;
   flex-direction: column;
 }
-#fit-plot img {
+#view-body .figure img {
   width: 100%;
   flex: 1 1 auto;
   min-height: 0;
@@ -206,9 +199,24 @@ body {
 .legend .c2 { color: var(--amber); }
 .legend .c3 { color: var(--green); }
 .legend .c4 { color: #ffffff; }
-#chromatograms .chrom { margin-bottom: 6px; }
-#chromatograms .chrom .label { color: var(--dim); }
-#chromatograms svg { border: 1px solid var(--line); background: var(--bg); display: block; }
+#chromatograms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 6px;
+  align-content: start;
+  overflow: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+#chromatograms.single { grid-template-columns: 1fr; }
+#chromatograms .chrom { min-width: 0; }
+#chromatograms .chrom .label {
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#chromatograms img { border: 1px solid var(--line); background: var(--bg); display: block; width: 100%; }
 
 #actionbar {
   display: flex;

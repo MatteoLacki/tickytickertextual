@@ -28,6 +28,8 @@ from tickyticker import charge_regions
 
 HERE = Path(__file__).resolve().parent
 CHARGE_COLORS = {1: (88, 166, 255), 2: (255, 184, 108), 3: (126, 231, 135)}
+SERIES_COLORS = ["#58a6ff", "#ffb86c", "#7ee787", "#ff7b72", "#d2a8ff",
+                 "#79c0ff", "#ffa657", "#56d364", "#f85149", "#bc8cff"]
 
 app = FastAPI()
 ROOT = Path("/mnt/ms/RAW")
@@ -275,7 +277,7 @@ def charge_map_png(result: charge_regions.ChargeRegionResult, scale: int = 6) ->
     return buffer.getvalue()
 
 
-def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 900, height: int = 220) -> str:
+def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 760, height: int = 150) -> str:
     """A below/above-line chromatogram as plain SVG - no JS, no plotting library."""
     minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
     below = np.asarray(tic.tic_below_line_per_frame, dtype=float)
@@ -283,7 +285,7 @@ def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 900, height
     if minutes.size == 0:
         return '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
 
-    pad_left, pad_bottom, pad_top, pad_right = 62, 26, 10, 10
+    pad_left, pad_bottom, pad_top, pad_right = 52, 18, 8, 8
     plot_width = width - pad_left - pad_right
     plot_height = height - pad_top - pad_bottom
     x_max = float(minutes.max()) or 1.0
@@ -295,15 +297,15 @@ def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 900, height
         return " ".join(f"{x:.1f},{y:.1f}" for x, y in zip(xs, ys))
 
     ticks = []
-    for fraction in (0, 0.25, 0.5, 0.75, 1.0):
+    for fraction in (0, 0.5, 1.0):
         x = pad_left + fraction * plot_width
         y = pad_top + plot_height - fraction * plot_height
         ticks.append(
             f'<line x1="{pad_left}" y1="{y:.1f}" x2="{width - pad_right}" y2="{y:.1f}" '
             f'stroke="#21262d" stroke-width="1"/>'
-            f'<text x="{pad_left - 6}" y="{y + 4:.1f}" fill="#6e7681" font-size="10" '
-            f'text-anchor="end" font-family="monospace">{y_max * fraction:.2e}</text>'
-            f'<text x="{x:.1f}" y="{height - 8}" fill="#6e7681" font-size="10" '
+            f'<text x="{pad_left - 5}" y="{y + 3:.1f}" fill="#6e7681" font-size="9" '
+            f'text-anchor="end" font-family="monospace">{y_max * fraction:.1e}</text>'
+            f'<text x="{x:.1f}" y="{height - 5}" fill="#6e7681" font-size="9" '
             f'text-anchor="middle" font-family="monospace">{x_max * fraction:.1f}</text>'
         )
 
@@ -311,13 +313,79 @@ def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 900, height
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
         f'width="100%" preserveAspectRatio="xMidYMid meet">'
         f'{"".join(ticks)}'
-        f'<polyline fill="none" stroke="#58a6ff" stroke-width="1.2" points="{to_points(below)}"/>'
-        f'<polyline fill="none" stroke="#ffb86c" stroke-width="1.2" points="{to_points(above)}"/>'
-        f'<text x="{width - pad_right}" y="{pad_top + 10}" fill="#58a6ff" font-size="10" '
+        f'<polyline fill="none" stroke="#58a6ff" stroke-width="1" points="{to_points(below)}"/>'
+        f'<polyline fill="none" stroke="#ffb86c" stroke-width="1" points="{to_points(above)}"/>'
+        f'<text x="{width - pad_right}" y="{pad_top + 8}" fill="#58a6ff" font-size="9" '
         f'text-anchor="end" font-family="monospace">below line (QQ)</text>'
-        f'<text x="{width - pad_right}" y="{pad_top + 24}" fill="#ffb86c" font-size="10" '
+        f'<text x="{width - pad_right}" y="{pad_top + 19}" fill="#ffb86c" font-size="9" '
         f'text-anchor="end" font-family="monospace">above line (Q)</text>'
         f"</svg>"
+    )
+
+
+def combined_chromatogram_svg(
+    series: list[tuple[str, charge_regions.LineTicResult]],
+    width: int = 1100,
+    height: int = 320,
+) -> str:
+    """Every dataset on one set of axes, sharing a y scale so the traces are
+    directly comparable. Below-line solid, above-line dashed, colour per run."""
+    if not series:
+        return '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+
+    pad_left, pad_bottom, pad_top, pad_right = 62, 20, 8, 8
+    plot_width = width - pad_left - pad_right
+    plot_height = height - pad_top - pad_bottom
+    x_max = max(
+        float(np.asarray(t.retention_times_seconds, dtype=float).max(initial=0.0)) / 60.0
+        for _, t in series
+    ) or 1.0
+    y_max = max(
+        max(
+            float(np.asarray(t.tic_below_line_per_frame, dtype=float).max(initial=0.0)),
+            float(np.asarray(t.tic_above_line_per_frame, dtype=float).max(initial=0.0)),
+        )
+        for _, t in series
+    ) or 1.0
+
+    parts = []
+    for fraction in (0, 0.25, 0.5, 0.75, 1.0):
+        y = pad_top + plot_height - fraction * plot_height
+        x = pad_left + fraction * plot_width
+        parts.append(
+            f'<line x1="{pad_left}" y1="{y:.1f}" x2="{width - pad_right}" y2="{y:.1f}" '
+            f'stroke="#21262d" stroke-width="1"/>'
+            f'<text x="{pad_left - 5}" y="{y + 3:.1f}" fill="#6e7681" font-size="9" '
+            f'text-anchor="end" font-family="monospace">{y_max * fraction:.1e}</text>'
+            f'<text x="{x:.1f}" y="{height - 5}" fill="#6e7681" font-size="9" '
+            f'text-anchor="middle" font-family="monospace">{x_max * fraction:.1f}</text>'
+        )
+
+    for index, (name, tic) in enumerate(series):
+        colour = SERIES_COLORS[index % len(SERIES_COLORS)]
+        minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
+        xs = pad_left + minutes / x_max * plot_width
+        for values, dash in (
+            (np.asarray(tic.tic_below_line_per_frame, dtype=float), ""),
+            (np.asarray(tic.tic_above_line_per_frame, dtype=float), ' stroke-dasharray="3 2"'),
+        ):
+            ys = pad_top + plot_height - values / y_max * plot_height
+            points = " ".join(f"{x:.1f},{y:.1f}" for x, y in zip(xs, ys))
+            parts.append(
+                f'<polyline fill="none" stroke="{colour}" stroke-width="1"{dash} points="{points}"/>'
+            )
+        parts.append(
+            f'<text x="{width - pad_right}" y="{pad_top + 10 + index * 12}" fill="{colour}" '
+            f'font-size="9" text-anchor="end" font-family="monospace">{name}</text>'
+        )
+
+    parts.append(
+        f'<text x="{pad_left}" y="{pad_top + 10}" fill="#6e7681" font-size="9" '
+        f'font-family="monospace">solid = below line (QQ) · dashed = above line (Q)</text>'
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
+        f'width="100%" preserveAspectRatio="xMidYMid meet">{"".join(parts)}</svg>'
     )
 
 
@@ -476,6 +544,52 @@ def api_chromatogram(job_id: str, dataset: str) -> Response:
     if not isinstance(result, charge_regions.LineTicResult):
         raise HTTPException(404, "no chromatogram for that dataset")
     return Response(chromatogram_svg(result), media_type="image/svg+xml")
+
+
+@app.get("/api/plot/chromatograms/{job_id}.svg")
+def api_combined_chromatogram(job_id: str) -> Response:
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
+    series = [
+        (Path(path).name, result)
+        for path, result in ((p, job.tics.get(p)) for p in job.order)
+        if isinstance(result, charge_regions.LineTicResult)
+    ]
+    if not series:
+        raise HTTPException(404, "nothing calculated yet")
+    return Response(combined_chromatogram_svg(series), media_type="image/svg+xml")
+
+
+@app.get("/api/export/{job_id}/raw.tsv", response_class=PlainTextResponse)
+def api_export_raw(job_id: str) -> Response:
+    """Per-frame numbers behind the chromatograms, not just the totals."""
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
+    lines = ["\t".join(
+        ["dataset", "description", "frame_id", "retention_time_s",
+         "tic_below_line", "tic_above_line", "raw_tic"]
+    )]
+    for path in job.order:
+        result = job.tics.get(path)
+        if not isinstance(result, charge_regions.LineTicResult):
+            continue
+        meta = dataset_metadata(Path(path))
+        for frame, seconds, below, above, raw in zip(
+            result.frame_ids, result.retention_times_seconds,
+            result.tic_below_line_per_frame, result.tic_above_line_per_frame,
+            result.raw_tic_per_frame,
+        ):
+            lines.append("\t".join([
+                meta["name"], meta["description"] or "", str(int(frame)),
+                f"{float(seconds):.3f}", str(int(below)), str(int(above)), str(int(raw)),
+            ]))
+    return Response(
+        "\n".join(lines) + "\n",
+        media_type="text/tab-separated-values",
+        headers={"Content-Disposition": 'attachment; filename="raw-tics.tsv"'},
+    )
 
 
 @app.get("/api/export/{job_id}.tsv", response_class=PlainTextResponse)
