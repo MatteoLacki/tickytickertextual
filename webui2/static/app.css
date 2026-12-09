@@ -138,8 +138,22 @@ body {
   gap: 4px;
   padding: 0 4px;
 }
-#lower > #selected-pane { flex: 0 1 44%; min-width: 0; margin: 0; }
-#lower > #fit-section { flex: 1 1 56%; min-width: 0; }
+/* The fit window is as wide as the caption across its top, and the picture
+   fills it exactly; :selected: takes whatever is left. */
+#lower > #selected-pane { flex: 1 1 auto; min-width: 12em; margin: 0; }
+#lower > #fit-section {
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: 62%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  padding: 0;
+}
+#fit-section .section-head {
+  border-bottom: 1px solid var(--line);
+  padding: 0 6px;
+}
+#fit-plot { padding: 4px; }
 #lower > #fit-section[hidden] { display: none; }
 #lower > #selected-pane[hidden] { display: none; }
 #selected-pane .pane-body { max-height: 30vh; }
@@ -166,10 +180,10 @@ body {
   min-width: 4em;
 }
 .figure .axis-name { color: var(--cyan); }
-.figure .plot-area { min-width: 0; }
+.figure .plot-area { min-width: 0; flex: 1 1 auto; }
 #fit-plot img {
-  max-width: 100%;
-  max-height: 46vh;
+  width: 100%;
+  height: auto;
   image-rendering: pixelated;
   border: 1px solid var(--line);
   display: block;
