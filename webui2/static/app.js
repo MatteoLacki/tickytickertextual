@@ -25,7 +25,13 @@ const state = {
   combined: false,        // one shared-scale chromatogram, or one per dataset
   view: "fit",            // which picture the right-hand panel is showing
   fitInfo: null,
+  saveDir: null,          // where results are written, if the user picked a place
+  lastActivity: Date.now(),
+  expired: false,
 };
+
+const IDLE_WARNING_MS = 25 * 60 * 1000;
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 const $ = (id) => document.getElementById(id);
 const api = async (url, options) => {
@@ -504,7 +510,7 @@ async function acceptFit() {
     ({ job } = await api("/api/tic", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fit_job: state.fitJob, datasets: state.picked }),
+      body: JSON.stringify({ fit_job: state.fitJob, datasets: state.picked, save_dir: state.saveDir }),
     }));
     state.ticJob = job;
     done = await poll(job, (j) => {
@@ -520,6 +526,9 @@ async function acceptFit() {
   if (done.error) { setStatus(done.error, "error"); return; }
   state.view = "chromatograms";   // the new pictures are what you want to see
   renderView();
+  if (done.saved && done.saved.length) {
+    setStatus(`saved ${done.saved.length} files to ${state.saveDir}`);
+  }
   setStatus("done");
   renderActions();
   keyHints();
@@ -711,9 +720,102 @@ document.addEventListener("keydown", async (event) => {
   syncCursorMetadata();
 });
 
+/* ------------------------------------------------------------- inactivity */
+
+function markActivity() {
+  if (state.expired) return;
+  state.lastActivity = Date.now();
+}
+for (const name of ["keydown", "mousedown", "wheel", "touchstart"]) {
+  document.addEventListener(name, markActivity, true);
+}
+
+async function expireSession() {
+  state.expired = true;
+  const jobs = [state.fitJob, state.ticJob].filter(Boolean);
+  if (jobs.length) {
+    try {
+      await api("/api/session/end", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobs }),
+      });
+    } catch (error) { /* the server will forget them anyway */ }
+  }
+  const rows = state.ticRows.filter((r) => r.qq !== undefined);
+  $("idle-body").innerHTML = rows.length
+    ? `<div class="hint">No activity for 30 minutes. Your last results:</div>`
+      + `<table class="idle-table"><tr><th>dataset</th><th>QQ</th><th>QQ/HeLa</th>`
+      + `<th>Q</th><th>Q/HeLa</th></tr>`
+      + rows.map((r) => `<tr><td>${r.name}</td><td>${r.qq.toLocaleString()}</td>`
+          + `<td>${r.qq_rel === null ? "—" : (r.qq_rel * 100).toFixed(2) + "%"}</td>`
+          + `<td>${r.q.toLocaleString()}</td>`
+          + `<td>${r.q_rel === null ? "—" : (r.q_rel * 100).toFixed(2) + "%"}</td></tr>`).join("")
+      + `</table>`
+      + (state.saveDir ? `<div class="hint">Files were written to ${state.saveDir}</div>` : "")
+    : `<div class="hint">No activity for 30 minutes. Nothing was calculated.</div>`;
+  $("idle-modal").hidden = false;
+}
+
+function tickIdle() {
+  if (state.expired) return;
+  const idle = Date.now() - state.lastActivity;
+  const left = Math.max(0, IDLE_TIMEOUT_MS - idle);
+  if (state.busy) {               // work in progress counts as being there
+    state.lastActivity = Date.now();
+    $("idle").textContent = "busy · idle timer paused";
+    return;
+  }
+  if (left === 0) { expireSession(); return; }
+  const minutes = Math.floor(left / 60000);
+  const seconds = Math.floor((left % 60000) / 1000);
+  const text = `idle timeout in ${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  $("idle").textContent = text;
+  $("idle").className = idle >= IDLE_WARNING_MS ? "idle warn" : "idle";
+}
+
 setInterval(() => {
   $("clock").textContent = new Date().toLocaleTimeString();
+  tickIdle();
 }, 1000);
+
+$("idle-restart").onclick = () => window.location.reload();
+
+/* ------------------------------------------------- where results are saved */
+
+async function showSavePicker(path) {
+  const listing = await api(`/api/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+  $("save-modal").hidden = false;
+  $("save-path").textContent = listing.path;
+  $("save-note").textContent = listing.writable
+    ? "" : "this folder is not writable — pick another";
+  $("save-here").disabled = !listing.writable;
+
+  const list = $("save-dirs");
+  list.innerHTML = "";
+  if (listing.parent) {
+    const up = row("folder", [{ text: "../", cls: "grow" }]);
+    up.onclick = () => showSavePicker(listing.parent);
+    list.appendChild(up);
+  }
+  for (const directory of listing.dirs) {
+    const element = row("folder", [{ text: `${directory.name}/`, cls: "grow" }]);
+    element.onclick = () => showSavePicker(directory.path);
+    list.appendChild(element);
+  }
+  if (!listing.dirs.length) list.appendChild(row("dim", [{ text: "no sub-folders", cls: "grow" }]));
+
+  $("save-here").onclick = () => {
+    state.saveDir = listing.path;
+    $("save-modal").hidden = true;
+    setStatus(`results will be saved to ${listing.path}`);
+  };
+  $("save-skip").onclick = () => {
+    state.saveDir = null;
+    $("save-modal").hidden = true;
+    setStatus("results stay in the browser — use the export buttons");
+  };
+}
 
 (async () => {
   const { root } = await api("/api/root");
@@ -721,4 +823,5 @@ setInterval(() => {
   state.pickedMeta = {};
   await load(root);
   setStatus("ready");
+  await showSavePicker();
 })();

@@ -42,6 +42,8 @@ body {
 #titlebar .title { font-weight: bold; }
 #titlebar .subtitle { color: var(--dim); }
 #titlebar .clock { position: absolute; right: 8px; color: var(--dim); }
+#titlebar .idle { color: var(--dim); }
+#titlebar .idle.warn { color: var(--amber); }
 
 #pathbar {
   background: var(--panel-2);
@@ -258,7 +260,7 @@ body {
 }
 #statusbar #keys { color: var(--dim); white-space: nowrap; overflow: hidden; }
 
-#settings-modal {
+#save-modal, #idle-modal, #settings-modal {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.7);
@@ -266,7 +268,7 @@ body {
   align-items: center;
   justify-content: center;
 }
-#settings-modal[hidden] { display: none; }
+#save-modal[hidden], #idle-modal[hidden], #settings-modal[hidden] { display: none; }
 .modal {
   background: var(--panel);
   border: 1px solid var(--blue);
@@ -283,7 +285,20 @@ body {
   width: 9em;
   padding: 0 4px;
 }
-.modal-foot { margin-top: 10px; }
+.modal.wide { min-width: 520px; max-width: 80vw; }
+.modal-path { color: var(--cyan); margin-bottom: 4px; overflow-wrap: anywhere; }
+.dir-list {
+  height: 240px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.modal-foot { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
+.action[disabled] { color: var(--dim); border-color: var(--line); cursor: default; }
+.idle-table { border-collapse: collapse; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.idle-table th { color: var(--dim); text-align: right; padding: 0 8px; font-weight: normal; }
+.idle-table td { text-align: right; padding: 0 8px; }
+.idle-table th:first-child, .idle-table td:first-child { text-align: left; }
 .hint { color: var(--dim); }
 .error { color: var(--red); }
 .busy { color: var(--amber); }

@@ -10,6 +10,7 @@
   <header id="titlebar">
     <span class="title">tickytickerweb</span>
     <span class="subtitle">read-only · on-demand</span>
+    <span class="idle" id="idle"></span>
     <span class="clock" id="clock"></span>
   </header>
 
@@ -32,6 +33,27 @@
       <div class="pane-title" id="view-tabs"></div>
       <div class="pane-body" id="view-body"></div>
     </section>
+  </div>
+
+  <div id="save-modal" hidden>
+    <div class="modal wide">
+      <div class="modal-title">where should results be saved?</div>
+      <div class="modal-path" id="save-path"></div>
+      <div class="dir-list" id="save-dirs"></div>
+      <div class="modal-foot">
+        <button class="action primary" id="save-here">save here</button>
+        <button class="action" id="save-skip">don't save — download only</button>
+        <span class="hint" id="save-note"></span>
+      </div>
+    </div>
+  </div>
+
+  <div id="idle-modal" hidden>
+    <div class="modal">
+      <div class="modal-title">session closed</div>
+      <div id="idle-body"></div>
+      <div class="modal-foot"><button class="action primary" id="idle-restart">start again</button></div>
+    </div>
   </div>
 
   <div id="settings-modal" hidden>

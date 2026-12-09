@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import re
+import time
 import sqlite3
 import threading
 import uuid
@@ -33,6 +35,7 @@ SERIES_COLORS = ["#58a6ff", "#ffb86c", "#7ee787", "#ff7b72", "#d2a8ff",
 
 app = FastAPI()
 ROOT = Path("/mnt/ms/RAW")
+SAVE_ROOT = Path("/mnt/ms")
 JOBS: dict[str, "Job"] = {}
 
 
@@ -142,6 +145,14 @@ def dataset_metadata(path: Path) -> dict:
     return meta
 
 
+def save_path(raw: str) -> Path:
+    """Somewhere under the save root the server may actually write."""
+    resolved = Path(raw).resolve()
+    if resolved != SAVE_ROOT and SAVE_ROOT not in resolved.parents:
+        raise HTTPException(400, f"outside {SAVE_ROOT}")
+    return resolved
+
+
 def safe_path(raw: str | None) -> Path:
     path = Path(raw) if raw else ROOT
     resolved = path.resolve()
@@ -164,6 +175,7 @@ class Job:
     order: list[str] = field(default_factory=list)
     settings: dict = field(default_factory=dict)
     progress: float = 0.0
+    saved: list[str] = field(default_factory=list)
 
 
 _FRAMES_DONE = re.compile(r"Processed (\d+)/(\d+) MS1 frames")
@@ -203,7 +215,14 @@ def run_fit_job(job: Job, dataset: Path, settings: dict) -> None:
         job.done = True
 
 
-def run_tic_job(job: Job, datasets: list[Path], line: dict, settings: dict) -> None:
+def run_tic_job(
+    job: Job,
+    datasets: list[Path],
+    line: dict,
+    settings: dict,
+    fit_job: Job | None = None,
+    directory: Path | None = None,
+) -> None:
     try:
         for index, dataset in enumerate(datasets):
             share = 1 / len(datasets)
@@ -229,6 +248,15 @@ def run_tic_job(job: Job, datasets: list[Path], line: dict, settings: dict) -> N
             except Exception as error:
                 job.tics[str(dataset)] = f"{type(error).__name__}: {error}"
         job.progress = 1.0
+        if directory is not None:
+            try:
+                job.saved = write_outputs(job, fit_job, directory)
+                job.message = f"saved to {Path(job.saved[0]).parent}"
+            except OSError as error:
+                job.message = f"could not save: {error}"
+            else:
+                job.done = True
+                return
         job.message = "done"
     except Exception as error:
         job.error = f"{type(error).__name__}: {error}"
@@ -389,6 +417,38 @@ def combined_chromatogram_svg(
     )
 
 
+def write_outputs(job: Job, fit_job: Job | None, directory: Path) -> list[str]:
+    """Put the same files the browser can download next to the user's data."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = directory / f"tickyticker-{stamp}"
+    target.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+
+    def put(name: str, payload: str | bytes) -> None:
+        path = target / name
+        if isinstance(payload, bytes):
+            path.write_bytes(payload)
+        else:
+            path.write_text(payload, encoding="utf-8")
+        written.append(str(path))
+
+    put("selected.tsv", table_tsv(job))
+    put("raw-tics.tsv", raw_tsv(job))
+    if fit_job is not None and fit_job.fit is not None:
+        put("charge-separator.png", charge_map_png(fit_job.fit))
+
+    series = []
+    for path in job.order:
+        result = job.tics.get(path)
+        if isinstance(result, charge_regions.LineTicResult):
+            name = Path(path).name
+            put(f"chromatogram-{name}.svg", chromatogram_svg(result))
+            series.append((name, result))
+    if series:
+        put("chromatograms-shared-scale.svg", combined_chromatogram_svg(series))
+    return written
+
+
 # ------------------------------------------------------------------------ api
 
 
@@ -437,6 +497,34 @@ def api_meta(payload: dict) -> dict:
     }
 
 
+@app.get("/api/dirs")
+def api_dirs(path: str | None = None) -> dict:
+    """Directories under the save root, for choosing where results land."""
+    target = save_path(path) if path else SAVE_ROOT
+    directories = []
+    try:
+        for entry in sorted(target.iterdir()):
+            if entry.is_dir() and not entry.name.startswith("."):
+                directories.append({"path": str(entry), "name": entry.name})
+    except OSError as error:
+        raise HTTPException(400, str(error))
+    return {
+        "path": str(target),
+        "root": str(SAVE_ROOT),
+        "parent": None if target == SAVE_ROOT else str(target.parent),
+        "dirs": directories,
+        "writable": os.access(target, os.W_OK),
+    }
+
+
+@app.post("/api/session/end")
+def api_session_end(payload: dict) -> dict:
+    """Let an expired session drop whatever it was holding on the server."""
+    for job_id in payload.get("jobs", []):
+        JOBS.pop(job_id, None)
+    return {"ok": True}
+
+
 @app.post("/api/fit")
 def api_fit(payload: dict) -> dict:
     dataset = safe_path(payload["dataset"])
@@ -455,12 +543,15 @@ def api_tic(payload: dict) -> dict:
         raise HTTPException(404, "no such fit")
     datasets = [safe_path(p) for p in payload["datasets"]]
     line = fit_job.fit.line_data["line"]
+    directory = save_path(payload["save_dir"]) if payload.get("save_dir") else None
     job = Job(kind="tic", settings=fit_job.settings)
     job.order = [str(p) for p in datasets]
     job_id = uuid.uuid4().hex
     JOBS[job_id] = job
     threading.Thread(
-        target=run_tic_job, args=(job, datasets, line, fit_job.settings), daemon=True
+        target=run_tic_job,
+        args=(job, datasets, line, fit_job.settings, fit_job, directory),
+        daemon=True,
     ).start()
     return {"job": job_id}
 
@@ -491,6 +582,7 @@ def api_job(job_id: str) -> dict:
         }
     if job.kind == "tic":
         payload["results"] = tic_rows(job)
+        payload["saved"] = job.saved
     return payload
 
 
@@ -561,12 +653,8 @@ def api_combined_chromatogram(job_id: str) -> Response:
     return Response(combined_chromatogram_svg(series), media_type="image/svg+xml")
 
 
-@app.get("/api/export/{job_id}/raw.tsv", response_class=PlainTextResponse)
-def api_export_raw(job_id: str) -> Response:
+def raw_tsv(job: Job) -> str:
     """Per-frame numbers behind the chromatograms, not just the totals."""
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "no such job")
     lines = ["\t".join(
         ["dataset", "description", "frame_id", "retention_time_s",
          "tic_below_line", "tic_above_line", "raw_tic"]
@@ -585,18 +673,22 @@ def api_export_raw(job_id: str) -> Response:
                 meta["name"], meta["description"] or "", str(int(frame)),
                 f"{float(seconds):.3f}", str(int(below)), str(int(above)), str(int(raw)),
             ]))
+    return "\n".join(lines) + "\n"
+
+
+@app.get("/api/export/{job_id}/raw.tsv", response_class=PlainTextResponse)
+def api_export_raw(job_id: str) -> Response:
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
     return Response(
-        "\n".join(lines) + "\n",
+        raw_tsv(job),
         media_type="text/tab-separated-values",
         headers={"Content-Disposition": 'attachment; filename="raw-tics.tsv"'},
     )
 
 
-@app.get("/api/export/{job_id}.tsv", response_class=PlainTextResponse)
-def api_export(job_id: str) -> Response:
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "no such job")
+def table_tsv(job: Job) -> str:
     header = ["dataset", "description", "gradient", "volume", "QQ", "QQ/QQ-HeLa", "Q", "Q/Q-HeLa"]
     lines = ["\t".join(header)]
     for row in tic_rows(job):
@@ -611,8 +703,16 @@ def api_export(job_id: str) -> Response:
                 ]
             )
         )
+    return "\n".join(lines) + "\n"
+
+
+@app.get("/api/export/{job_id}.tsv", response_class=PlainTextResponse)
+def api_export(job_id: str) -> Response:
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
     return Response(
-        "\n".join(lines) + "\n",
+        table_tsv(job),
         media_type="text/tab-separated-values",
         headers={"Content-Disposition": 'attachment; filename="selected.tsv"'},
     )
@@ -622,13 +722,16 @@ app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 
 def main() -> None:
-    global ROOT
+    global ROOT, SAVE_ROOT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("working_directory", nargs="?", default="/mnt/ms/RAW", type=Path)
+    parser.add_argument("--save-root", default="/mnt/ms", type=Path,
+                        help="where results may be written")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", default=8600, type=int)
     args = parser.parse_args()
     ROOT = args.working_directory.expanduser().resolve(strict=True)
+    SAVE_ROOT = args.save_root.expanduser().resolve(strict=True)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 
