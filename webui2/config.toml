@@ -17,5 +17,5 @@ port = 8600
 [session]
 # Close an idle session after this long, warning this many minutes before.
 # A running analysis counts as activity and pauses the countdown.
-idle_timeout_minutes = 30
+idle_timeout_minutes = 60
 idle_warning_minutes = 5
