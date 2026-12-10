@@ -342,6 +342,7 @@ body {
 .modal-path { color: var(--cyan); margin-bottom: 4px; overflow-wrap: anywhere; }
 .modal-foot { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
 .action[disabled] { color: var(--dim); border-color: var(--line); cursor: default; }
+#idle-body .path { color: var(--green); overflow-wrap: anywhere; }
 .idle-table { border-collapse: collapse; margin: 8px 0; font-variant-numeric: tabular-nums; }
 .idle-table th { color: var(--dim); text-align: right; padding: 0 8px; font-weight: normal; }
 .idle-table td { text-align: right; padding: 0 8px; }

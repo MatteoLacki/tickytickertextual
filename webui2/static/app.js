@@ -25,7 +25,8 @@ const state = {
   combined: false,        // one shared-scale chromatogram, or one per dataset
   view: "selected",       // which tab the bottom panel is showing
   fitInfo: null,
-  saveDir: null,          // where results are written, if the user picked a place
+  saveDir: null,          // where the user said to write, the parent of each run
+  savedInto: null,        // the timestamped folder the last run actually created
   lastActivity: Date.now(),
   expired: false,
   session: null,
@@ -573,9 +574,13 @@ async function acceptFit() {
   state.view = "chromatograms";   // the new pictures are what you want to see
   renderView();
   if (done.saved && done.saved.length) {
-    setStatus(`saved ${done.saved.length} files to ${state.saveDir}`);
+    // The server makes a timestamped folder inside the chosen one; report
+    // that, not the parent the user picked.
+    state.savedInto = done.saved[0].replace(/\/[^/]+$/, "");
+    setStatus(`done · saved ${done.saved.length} files to ${state.savedInto}`);
+  } else {
+    setStatus("done");
   }
-  setStatus("done");
   renderActions();
   keyHints();
 }
@@ -810,7 +815,11 @@ async function expireSession() {
           + `<td>${r.q.toLocaleString()}</td>`
           + `<td>${r.q_rel === null ? "—" : (r.q_rel * 100).toFixed(2) + "%"}</td></tr>`).join("")
       + `</table>`
-      + (state.saveDir ? `<div class="hint">Files were written to ${state.saveDir}</div>` : "")
+      + (state.savedInto
+          ? `<div class="hint">Files were written to <span class="path">${state.savedInto}</span></div>`
+          : state.saveDir
+            ? `<div class="hint">Nothing was written yet; results were set to go to ${state.saveDir}</div>`
+            : "")
     : `<div class="hint">No activity for ${minutes} minutes. Nothing was calculated.</div>`;
   $("idle-modal").hidden = false;
 }
@@ -995,6 +1004,7 @@ function closePicker(chosen) {
   $("new-folder").hidden = true;
   $("save-modal").hidden = true;
   state.saveDir = chosen;
+  state.savedInto = null;
   renderSaveDir();
   setStatus(chosen ? `results will be saved to ${chosen}`
                    : "results stay in the browser — use the export buttons");
