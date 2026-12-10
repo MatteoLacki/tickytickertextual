@@ -126,6 +126,9 @@ body {
   min-width: 100%;
 }
 .row .grow { flex: 1 0 auto; }
+/* A measured column clips rather than spilling into its neighbour; the
+   full value stays available as the cell's tooltip. */
+.row .cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The root note is prose, not a listing row: it wraps and breaks long paths. */
 .note {
@@ -178,8 +181,11 @@ body {
 .tab.toggle { margin-left: auto; color: var(--amber); }
 #view-body { padding: 2px 0; display: flex; flex-direction: column; }
 #fit-pane[hidden] { display: none; }
-#fit-body { padding: 4px; }
-#view-body .caption { color: var(--dim); padding-bottom: 2px; }
+/* The fit pane owns the figure's height, so the picture has something to
+   fill; scoping that to the old panel is what made it vanish. */
+#fit-body { padding: 4px; display: flex; flex-direction: column; min-height: 0; }
+#fit-body .figure { flex: 1 1 auto; min-height: 0; }
+#view-body .caption, #fit-body .caption { color: var(--dim); padding-bottom: 2px; }
 
 
 
@@ -209,7 +215,7 @@ body {
   display: flex;
   flex-direction: column;
 }
-#view-body .figure img {
+.figure img {
   width: 100%;
   flex: 1 1 auto;
   min-height: 0;

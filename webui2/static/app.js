@@ -168,8 +168,12 @@ function row(cls, cells) {
     if (cell.ch) {
       // A fixed basis, not a minimum: a long number must not shove the
       // columns after it and knock the rows out of line with each other.
+      // .cell clips, so a value too long for its column cannot be drawn
+      // over the one beside it.
+      span.classList.add("cell");
       span.style.flex = `0 0 ${cell.ch}ch`;
       span.style.maxWidth = `${cell.ch}ch`;
+      if (cell.text) span.title = cell.text;
     } else if (cell.width) {
       span.style.minWidth = cell.width;
     }
@@ -316,7 +320,7 @@ function renderSelectedInto(body) {
   const widths = columns.map((name, index) =>
     Math.max(name.length, ...bodyRows.map((r) => String(r.cells[index] ?? "").length)) + 1
   );
-  widths[2] = Math.min(widths[2], 34);          // descriptions can be very long
+  widths[2] = Math.min(widths[2], 44);   // a very long one must not push the numbers away
   const numeric = (index) => index >= 3;
 
   body.appendChild(row("header", columns.map((text, index) => ({
