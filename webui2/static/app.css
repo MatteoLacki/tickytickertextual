@@ -265,6 +265,7 @@ body {
   padding: 2px 10px;
   cursor: pointer;
 }
+a.action { text-decoration: none; display: inline-flex; align-items: center; }
 .action:hover { background: var(--panel-2); border-color: var(--blue); }
 .action.primary { border-color: var(--amber); color: var(--amber); }
 .action.primary:hover { background: #2a2016; }

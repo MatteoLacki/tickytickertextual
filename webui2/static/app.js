@@ -55,11 +55,19 @@ function setStatus(text, cls = "") {
 }
 
 function openManual() {
-  window.open("/manual", "_blank", "noopener");
+  // A real link click, not window.open: passing a features string makes
+  // browsers treat it as a popup, and popup blockers eat it silently.
+  const link = document.createElement("a");
+  link.href = "/manual";
+  link.target = "_blank";
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 function actions() {
-  const list = [{ key: "?", label: "manual", run: openManual }];
+  const list = [{ key: "?", label: "manual", run: openManual, href: "/manual" }];
   if (state.picked.length) list.push({ key: "s", label: "settings", run: openSettings });
   if (state.picked.some(isHela) && !state.fitLine)
     list.push({ key: "f", label: "estimate charge split", run: startFit, primary: true });
@@ -79,15 +87,28 @@ function actions() {
   return list;
 }
 
-function keyButton(key, label, run, extra = "") {
-  const button = document.createElement("button");
-  button.className = `action ${extra}`.trim();
-  button.innerHTML = `<span class="key">${key}</span> ${label}`;
-  button.onclick = async () => {
+/* Everything the app binds, in any pane or state. */
+const CLAIMED_KEYS = new Set([
+  "j", "k", "g", "G", "h", "l", "x", "n", "s", "f", "a", "d", "e", "r", "c", "?",
+  " ", "Enter", "Escape", "Backspace", "Delete",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+]);
+
+function keyButton(key, label, run, extra = "", href = null) {
+  const node = document.createElement(href ? "a" : "button");
+  node.className = `action ${extra}`.trim();
+  node.innerHTML = `<span class="key">${key}</span> ${label}`;
+  if (href) {
+    node.href = href;
+    node.target = "_blank";
+    node.rel = "noopener";
+    return node;
+  }
+  node.onclick = async () => {
     if (state.busy) return;
     try { await run(); } catch (error) { setStatus(String(error), "error"); }
   };
-  return button;
+  return node;
 }
 
 function renderActions() {
@@ -96,9 +117,9 @@ function renderActions() {
   const available = actions();
   container.hidden = !available.length;
   for (const action of available) {
-    container.appendChild(
-      keyButton(action.key, action.label, action.run, action.primary ? "primary" : "")
-    );
+    container.appendChild(keyButton(
+      action.key, action.label, action.run, action.primary ? "primary" : "", action.href
+    ));
   }
 }
 
@@ -357,6 +378,7 @@ function selectedPath() {
 function invalidateResults() {
   state.fitJob = state.fitLine = state.ticJob = state.fitInfo = null;
   state.ticRows = [];
+  renderFitPane();
   renderView();
 }
 
@@ -473,6 +495,7 @@ async function toggleSelect() {
   // Any change to the batch invalidates results computed for the old one.
   state.fitJob = state.fitLine = state.ticJob = state.fitInfo = null;
   state.ticRows = [];
+  renderFitPane();
   renderView();
   if (state.cursor < state.entries.length - 1) state.cursor += 1;
   renderPanes();
@@ -537,7 +560,7 @@ async function startFit() {
   state.fitInfo = {
     job, line: done.line, frames: done.frames, runtime: done.runtime, axes: done.axes,
   };
-  state.view = "fit";
+  renderFitPane();        // the picture lives in the top row, not in a tab
   renderView();
   setStatus("fit ready");
   renderActions();
@@ -546,6 +569,7 @@ async function startFit() {
 
 function discardFit() {
   state.fitJob = state.fitLine = state.fitInfo = null;
+  renderFitPane();
   renderView();
   setStatus("fit discarded");
   renderActions();
@@ -743,6 +767,16 @@ document.addEventListener("keydown", async (event) => {
     return;
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return;  // leave real browser shortcuts alone
+
+  // Claim every key this app uses ANYWHERE, before working out whether the
+  // pane with focus happens to act on it. A key that falls through reaches
+  // the browser, and in Vimium-style extensions "x" closes the tab - which
+  // is exactly what happened when x was pressed outside :selected:.
+  if (CLAIMED_KEYS.has(key)) mine();
+  if (key === "x" && state.focusPane !== "selected") {
+    setStatus("x removes a row from :selected: — Ctrl+↓ moves there first");
+    return;
+  }
 
   // Keys that work whichever pane has focus, from the same table as the buttons.
   const action = actions().find((candidate) => candidate.key === key);
