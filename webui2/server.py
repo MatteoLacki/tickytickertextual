@@ -453,9 +453,23 @@ def write_outputs(job: Job, fit_job: Job | None, directory: Path) -> list[str]:
 # ------------------------------------------------------------------------ api
 
 
+def asset_version() -> str:
+    """Changes whenever a static file does, so a browser cannot keep serving
+    yesterday's UI from cache."""
+    newest = max(
+        (path.stat().st_mtime for path in (HERE / "static").iterdir() if path.is_file()),
+        default=0.0,
+    )
+    return str(int(newest))
+
+
 @app.get("/", response_class=HTMLResponse)
-def index() -> str:
-    return (HERE / "static" / "index.html").read_text(encoding="utf-8")
+def index() -> Response:
+    html = (HERE / "static" / "index.html").read_text(encoding="utf-8")
+    version = asset_version()
+    html = html.replace("/static/app.css", f"/static/app.css?v={version}")
+    html = html.replace("/static/app.js", f"/static/app.js?v={version}")
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/root")
@@ -742,7 +756,14 @@ def api_export(job_id: str) -> Response:
     )
 
 
-app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+class NoCacheStatic(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+
+app.mount("/static", NoCacheStatic(directory=HERE / "static"), name="static")
 
 
 def load_config(path: Path) -> dict:
