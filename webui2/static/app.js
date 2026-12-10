@@ -807,6 +807,14 @@ async function showSavePicker(path) {
     picker.parentDirs = up.dirs;
   }
   $("save-modal").hidden = false;
+  picker.naming = false;              // a half-typed name does not survive a move
+  $("new-folder").hidden = true;
+  $("pick-new").onclick = () => startNaming();
+  $("pick-save").onclick = () => {
+    if (picker.writable) closePicker(picker.cwd);
+    else $("save-note").textContent = "this folder is not writable — choose another";
+  };
+  $("pick-skip").onclick = () => closePicker(null);
   renderPicker();
 }
 
@@ -908,10 +916,14 @@ async function createFolder() {
 
 async function pickerKey(event) {
   const key = event.key;
+  // As in the main handler: claim what we act on, so neither the browser nor
+  // a keyboard extension gets a second go at it.
+  const mine = () => { event.preventDefault(); event.stopPropagation(); };
+
   if (picker.naming) {
-    if (key === "Enter") { event.preventDefault(); await createFolder(); }
-    if (key === "Escape") { picker.naming = false; $("new-folder").hidden = true; }
-    return;
+    if (key === "Enter") { mine(); await createFolder(); }
+    else if (key === "Escape") { mine(); picker.naming = false; $("new-folder").hidden = true; }
+    return;   // every other key belongs to the text box
   }
   const last = picker.dirs.length - 1;
   if (key === "j" || key === "ArrowDown") picker.cursor = Math.min(last, picker.cursor + 1);
@@ -920,24 +932,24 @@ async function pickerKey(event) {
   else if (key === "G") picker.cursor = Math.max(0, last);
   else if (key === "l" || key === "ArrowRight" || key === "Enter") {
     const entry = picker.dirs[picker.cursor];
-    if (entry) { event.preventDefault(); await showSavePicker(entry.path); }
+    if (entry) { mine(); await showSavePicker(entry.path); }
     return;
   }
   else if (key === "h" || key === "ArrowLeft" || key === "Backspace") {
-    event.preventDefault();
+    mine();
     if (picker.cwd !== picker.root) await showSavePicker(picker.cwd.replace(/\/[^/]+$/, "") || "/");
     return;
   }
-  else if (key === "n") { event.preventDefault(); startNaming(); return; }
+  else if (key === "n") { mine(); startNaming(); return; }
   else if (key === "s") {
-    event.preventDefault();
+    mine();
     if (picker.writable) closePicker(picker.cwd);
     else $("save-note").textContent = "this folder is not writable — choose another";
     return;
   }
-  else if (key === "Escape") { closePicker(null); return; }
+  else if (key === "Escape") { mine(); closePicker(null); return; }
   else return;
-  event.preventDefault();
+  mine();
   renderPicker();
 }
 
