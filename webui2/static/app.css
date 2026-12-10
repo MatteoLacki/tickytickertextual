@@ -42,6 +42,17 @@ body {
 #titlebar .title { font-weight: bold; }
 #titlebar .subtitle { color: var(--dim); }
 #titlebar .clock { position: absolute; right: 8px; color: var(--dim); }
+#titlebar .savedir {
+  color: var(--dim);
+  cursor: pointer;
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#titlebar .savedir:hover { color: var(--text); }
+#titlebar .savedir .path { color: var(--green); }
+#titlebar .savedir .none { color: var(--amber); }
 #titlebar .idle { color: var(--dim); }
 #titlebar .idle.warn { color: var(--amber); }
 

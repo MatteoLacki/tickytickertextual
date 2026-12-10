@@ -879,12 +879,24 @@ async function previewFolder(path, into) {
   }
 }
 
+function renderSaveDir() {
+  const element = $("savedir");
+  element.innerHTML = state.saveDir
+    ? `saving to <span class="path">${state.saveDir}</span>`
+    : `<span class="none">not saving</span> · downloads only`;
+  element.title = state.saveDir
+    ? `results are written to ${state.saveDir} — click to change`
+    : "results stay in the browser — click to choose a folder";
+  element.onclick = () => { if (!state.busy) showSavePicker(state.saveDir || undefined); };
+}
+
 function closePicker(chosen) {
   picker.open = false;
   picker.naming = false;
   $("new-folder").hidden = true;
   $("save-modal").hidden = true;
   state.saveDir = chosen;
+  renderSaveDir();
   setStatus(chosen ? `results will be saved to ${chosen}`
                    : "results stay in the browser — use the export buttons");
 }
@@ -957,6 +969,7 @@ async function pickerKey(event) {
   const { root } = await api("/api/root");
   state.root = root;
   state.pickedMeta = {};
+  renderSaveDir();
   await load(root);
   setStatus("ready");
   await showSavePicker();
