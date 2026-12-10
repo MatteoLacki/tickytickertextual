@@ -160,7 +160,14 @@ function row(cls, cells) {
     const span = document.createElement("span");
     span.className = cell.cls || "";
     span.textContent = cell.text;
-    if (cell.width) span.style.minWidth = cell.width;
+    if (cell.ch) {
+      // A fixed basis, not a minimum: a long number must not shove the
+      // columns after it and knock the rows out of line with each other.
+      span.style.flex = `0 0 ${cell.ch}ch`;
+      span.style.maxWidth = `${cell.ch}ch`;
+    } else if (cell.width) {
+      span.style.minWidth = cell.width;
+    }
     div.appendChild(span);
   }
   return div;
@@ -281,49 +288,54 @@ function renderSelected() {
   body.innerHTML = "";
 
   const withResults = state.ticRows.length > 0;
-  const header = [
-    { text: "", width: "1.5em" },
-    { text: "Path", cls: "grow" },
-    { text: "Description", width: "16em" },
-    { text: "Gradient", cls: "num", width: "6em" },
-    { text: "Volume", cls: "num", width: "6em" },
-  ];
-  if (withResults) {
-    header.push(
-      { text: "QQ", cls: "num", width: "9em" },
-      { text: "QQ/HeLa", cls: "num", width: "7em" },
-      { text: "Q", cls: "num", width: "9em" },
-      { text: "Q/HeLa", cls: "num", width: "7em" },
-    );
-  }
-  body.appendChild(row("header", header));
+  const pct = (v) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
 
-  state.picked.forEach((path, index) => {
+  const columns = ["", "Path", "Description", "Gradient", "Volume"];
+  if (withResults) columns.push("QQ", "QQ / HeLa", "Q", "Q / HeLa");
+
+  const bodyRows = state.picked.map((path) => {
     // Never let one unknown row throw and take the whole render with it.
     const meta = state.pickedMeta[path] || { name: path.split("/").pop(), description: "…" };
     const result = state.ticRows.find((r) => r.path === path);
     const hela = isHela(path);
+    const cells = [
+      path === state.reference ? "★" : hela ? "H" : "",
+      meta.name,
+      meta.description || "unavailable",
+      meta.gradient ?? "…",
+      meta.volume ?? "…",
+    ];
+    if (withResults) {
+      cells.push(
+        result?.qq?.toLocaleString() ?? (result?.error ? "ERROR" : "…"),
+        pct(result?.qq_rel),
+        result?.q?.toLocaleString() ?? "…",
+        pct(result?.q_rel),
+      );
+    }
+    return { path, meta, hela, cells };
+  });
+
+  // Every column is as wide as its widest value, header included, so the
+  // header and all the rows share one geometry whatever the numbers say.
+  const widths = columns.map((name, index) =>
+    Math.max(name.length, ...bodyRows.map((r) => String(r.cells[index] ?? "").length)) + 1
+  );
+  widths[2] = Math.min(widths[2], 34);          // descriptions can be very long
+  const numeric = (index) => index >= 3;
+
+  body.appendChild(row("header", columns.map((text, index) => ({
+    text, ch: widths[index], cls: numeric(index) ? "num" : "",
+  }))));
+
+  bodyRows.forEach(({ path, hela, cells }, index) => {
     const classes = ["dataset"];
     if (index === state.selCursor && state.focusPane === "selected") classes.push("cursor");
     if (path === state.reference) classes.push("reference");
     else if (hela) classes.push("hela");
-    const cells = [
-      { text: path === state.reference ? "★" : hela ? "H" : "", width: "1.5em" },
-      { text: meta.name, cls: "grow" },
-      { text: meta.description || "unavailable", width: "16em" },
-      { text: meta.gradient, cls: "num", width: "6em" },
-      { text: meta.volume, cls: "num", width: "6em" },
-    ];
-    if (withResults) {
-      const pct = (v) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
-      cells.push(
-        { text: result?.qq?.toLocaleString() ?? (result?.error ? "ERROR" : "…"), cls: "num", width: "9em" },
-        { text: pct(result?.qq_rel), cls: "num", width: "7em" },
-        { text: result?.q?.toLocaleString() ?? "", cls: "num", width: "9em" },
-        { text: pct(result?.q_rel), cls: "num", width: "7em" },
-      );
-    }
-    const element = row(classes.join(" "), cells);
+    const element = row(classes.join(" "), cells.map((text, column) => ({
+      text, ch: widths[column], cls: numeric(column) ? "num" : "",
+    })));
     element.onclick = () => {
       state.focusPane = "selected";
       state.selCursor = index;

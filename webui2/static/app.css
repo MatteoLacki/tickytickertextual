@@ -143,7 +143,6 @@ body {
 .row.unmarked::before { content: "  "; }
 .row .dim { color: var(--dim); }
 .row.header { color: var(--dim); border-bottom: 1px solid var(--line); cursor: default; }
-.row.header::before { content: "  "; }
 
 /* The worklist and the picture panel sit side by side and fill what is left
    of the window, so no picture is ever below the fold. */
