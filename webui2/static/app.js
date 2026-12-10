@@ -30,8 +30,9 @@ const state = {
   expired: false,
 };
 
-const IDLE_WARNING_MS = 25 * 60 * 1000;
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+// Replaced at startup by whatever the config says.
+let IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+let IDLE_WARNING_MS = 25 * 60 * 1000;
 
 const $ = (id) => document.getElementById(id);
 const api = async (url, options) => {
@@ -744,8 +745,9 @@ async function expireSession() {
     } catch (error) { /* the server will forget them anyway */ }
   }
   const rows = state.ticRows.filter((r) => r.qq !== undefined);
+  const minutes = Math.round(IDLE_TIMEOUT_MS / 60000);
   $("idle-body").innerHTML = rows.length
-    ? `<div class="hint">No activity for 30 minutes. Your last results:</div>`
+    ? `<div class="hint">No activity for ${minutes} minutes. Your last results:</div>`
       + `<table class="idle-table"><tr><th>dataset</th><th>QQ</th><th>QQ/HeLa</th>`
       + `<th>Q</th><th>Q/HeLa</th></tr>`
       + rows.map((r) => `<tr><td>${r.name}</td><td>${r.qq.toLocaleString()}</td>`
@@ -754,7 +756,7 @@ async function expireSession() {
           + `<td>${r.q_rel === null ? "—" : (r.q_rel * 100).toFixed(2) + "%"}</td></tr>`).join("")
       + `</table>`
       + (state.saveDir ? `<div class="hint">Files were written to ${state.saveDir}</div>` : "")
-    : `<div class="hint">No activity for 30 minutes. Nothing was calculated.</div>`;
+    : `<div class="hint">No activity for ${minutes} minutes. Nothing was calculated.</div>`;
   $("idle-modal").hidden = false;
 }
 
@@ -966,8 +968,10 @@ async function pickerKey(event) {
 }
 
 (async () => {
-  const { root } = await api("/api/root");
-  state.root = root;
+  const info = await api("/api/root");
+  state.root = info.root;
+  IDLE_TIMEOUT_MS = info.idle_timeout_minutes * 60 * 1000;
+  IDLE_WARNING_MS = IDLE_TIMEOUT_MS - info.idle_warning_minutes * 60 * 1000;
   state.pickedMeta = {};
   renderSaveDir();
   await load(root);

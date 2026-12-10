@@ -26,7 +26,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from tickyticker import charge_regions
 
 HERE = Path(__file__).resolve().parent
@@ -37,6 +37,7 @@ SERIES_COLORS = ["#58a6ff", "#ffb86c", "#7ee787", "#ff7b72", "#d2a8ff",
 app = FastAPI()
 ROOT = Path("/mnt/ms/RAW")
 SAVE_ROOT = Path("/mnt/ms")
+SESSION = {"idle_timeout_minutes": 30, "idle_warning_minutes": 5}
 JOBS: dict[str, "Job"] = {}
 
 
@@ -418,6 +419,96 @@ def combined_chromatogram_svg(
     )
 
 
+# Shipped with the project rather than assumed present, so the raster plots
+# look the same on a machine without the system font packages.
+_FONT_PATHS = (
+    HERE / "fonts" / "DejaVuSansMono.ttf",
+    Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"),
+)
+
+
+def _font(size: int):
+    for path in _FONT_PATHS:
+        try:
+            return ImageFont.truetype(str(path), size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _plot_png(
+    series: list[tuple[str, np.ndarray, np.ndarray, str]],
+    x_max: float,
+    y_max: float,
+    width: int,
+    height: int,
+    scale: int = 2,
+) -> bytes:
+    """Draw the same chart the SVG shows, straight into pixels.
+
+    Nothing here can render SVG (and ImageMagick quietly drops polylines), so
+    the raster copies are drawn from the numbers rather than converted.
+    """
+    w, h = width * scale, height * scale
+    pad_left, pad_bottom, pad_top, pad_right = 62 * scale, 30 * scale, 10 * scale, 10 * scale
+    plot_w, plot_h = w - pad_left - pad_right, h - pad_top - pad_bottom
+    image = Image.new("RGB", (w, h), "#0d1117")
+    draw = ImageDraw.Draw(image)
+    font = _font(9 * scale)
+
+    for fraction in (0, 0.25, 0.5, 0.75, 1.0):
+        y = pad_top + plot_h - fraction * plot_h
+        x = pad_left + fraction * plot_w
+        draw.line([(pad_left, y), (w - pad_right, y)], fill="#21262d")
+        draw.text((pad_left - 5 * scale, y), f"{y_max * fraction:.1e}",
+                  fill="#6e7681", font=font, anchor="rm")
+        anchor = "lt" if fraction == 0 else "rt" if fraction == 1 else "mt"
+        draw.text((x, h - 20 * scale), f"{x_max * fraction:.1f}",
+                  fill="#6e7681", font=font, anchor=anchor)
+
+    for index, (label, minutes, values, colour) in enumerate(series):
+        xs = pad_left + minutes / (x_max or 1.0) * plot_w
+        ys = pad_top + plot_h - values / (y_max or 1.0) * plot_h
+        draw.line(list(zip(xs.tolist(), ys.tolist())), fill=colour, width=scale)
+        draw.text((w - pad_right, pad_top + index * 12 * scale), label,
+                  fill=colour, font=font, anchor="rt")
+
+    draw.text((pad_left, h - 2 * scale), "retention time (min)",
+              fill="#6e7681", font=font, anchor="lb")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def chromatogram_png(tic: charge_regions.LineTicResult) -> bytes:
+    minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
+    below = np.asarray(tic.tic_below_line_per_frame, dtype=float)
+    above = np.asarray(tic.tic_above_line_per_frame, dtype=float)
+    return _plot_png(
+        [("below line (QQ)", minutes, below, "#58a6ff"),
+         ("above line (Q)", minutes, above, "#ffb86c")],
+        float(minutes.max(initial=0.0)),
+        float(max(below.max(initial=0.0), above.max(initial=0.0))),
+        760, 150,
+    )
+
+
+def combined_chromatogram_png(
+    series: list[tuple[str, charge_regions.LineTicResult]],
+) -> bytes:
+    drawn, x_max, y_max = [], 0.0, 0.0
+    for index, (name, tic) in enumerate(series):
+        colour = SERIES_COLORS[index % len(SERIES_COLORS)]
+        minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
+        below = np.asarray(tic.tic_below_line_per_frame, dtype=float)
+        above = np.asarray(tic.tic_above_line_per_frame, dtype=float)
+        x_max = max(x_max, float(minutes.max(initial=0.0)))
+        y_max = max(y_max, float(below.max(initial=0.0)), float(above.max(initial=0.0)))
+        drawn.append((name, minutes, below, colour))
+        drawn.append(("", minutes, above, colour))
+    return _plot_png(drawn, x_max, y_max, 1100, 320)
+
+
 def write_outputs(job: Job, fit_job: Job | None, directory: Path) -> list[str]:
     """Put the same files the browser can download next to the user's data."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -444,9 +535,11 @@ def write_outputs(job: Job, fit_job: Job | None, directory: Path) -> list[str]:
         if isinstance(result, charge_regions.LineTicResult):
             name = Path(path).name
             put(f"chromatogram-{name}.svg", chromatogram_svg(result))
+            put(f"chromatogram-{name}.png", chromatogram_png(result))
             series.append((name, result))
     if series:
         put("chromatograms-shared-scale.svg", combined_chromatogram_svg(series))
+        put("chromatograms-shared-scale.png", combined_chromatogram_png(series))
     return written
 
 
@@ -474,7 +567,12 @@ def index() -> Response:
 
 @app.get("/api/root")
 def api_root() -> dict:
-    return {"root": str(ROOT)}
+    return {
+        "root": str(ROOT),
+        "results_root": str(SAVE_ROOT),
+        "idle_timeout_minutes": SESSION["idle_timeout_minutes"],
+        "idle_warning_minutes": SESSION["idle_warning_minutes"],
+    }
 
 
 @app.get("/api/ls")
@@ -774,7 +872,7 @@ def load_config(path: Path) -> dict:
 
 
 def main() -> None:
-    global ROOT, SAVE_ROOT
+    global ROOT, SAVE_ROOT, SESSION
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("working_directory", nargs="?", type=Path,
                         help="the .d store to browse (overrides paths.data)")
@@ -788,6 +886,11 @@ def main() -> None:
     paths = config.get("paths", {})
     server = config.get("server", {})
 
+    session = config.get("session", {})
+    SESSION = {
+        "idle_timeout_minutes": float(session.get("idle_timeout_minutes", 30)),
+        "idle_warning_minutes": float(session.get("idle_warning_minutes", 5)),
+    }
     data = args.working_directory or Path(paths.get("data", "/mnt/ms/RAW"))
     results = args.results or Path(paths.get("results", "~/tickytickerresults"))
     ROOT = data.expanduser().resolve(strict=True)
@@ -799,6 +902,8 @@ def main() -> None:
 
     print(f"reading  {ROOT}")
     print(f"writing  {SAVE_ROOT}")
+    print(f"idle     {SESSION['idle_timeout_minutes']:g} min "
+          f"(warning {SESSION['idle_warning_minutes']:g} min before)")
     uvicorn.run(
         app,
         host=args.host or server.get("host", "0.0.0.0"),
