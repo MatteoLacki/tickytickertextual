@@ -21,10 +21,15 @@
 
   <main id="panes">
     <section class="pane" id="parent-pane"><div class="pane-title">parent</div><div class="pane-body" id="parent-body"></div></section>
+    <div class="vsplit" title="drag to resize · double-click to reset"></div>
     <section class="pane" id="current-pane"><div class="pane-title">current</div><div class="pane-body" id="current-body"></div></section>
+    <div class="vsplit" title="drag to resize · double-click to reset"></div>
     <section class="pane" id="preview-pane"><div class="pane-title">selection</div><div class="pane-body" id="preview-body"></div></section>
+    <div class="vsplit" id="fit-split" hidden title="drag to resize · double-click to reset"></div>
     <section class="pane" id="fit-pane" hidden><div class="pane-title" id="fit-title">charge separator</div><div class="pane-body" id="fit-body"></div></section>
   </main>
+
+  <div class="hsplit" id="row-split" title="drag to resize · double-click to reset"></div>
 
   <!-- everything below exists only once there is something to put in it -->
   <div id="lower">

@@ -81,11 +81,8 @@ body {
 
 /* The fit joins the top row once it exists; the worklist gets the full
    width below, so its columns have room to line up. */
-#panes.with-fit { grid-template-columns: 1fr 1.6fr 1.6fr 2.4fr; }
 #panes {
-  display: grid;
-  grid-template-columns: 1fr 2fr 2fr;
-  gap: 4px;
+  display: flex;
   padding: 4px;
   /* The panes take the room that is going; the worklist below asks only for
      what it holds, so a batch of two rows does not leave half a screen of
@@ -93,6 +90,21 @@ body {
   flex: 1 1 auto;
   min-height: 0;
 }
+
+/* Proportions until someone drags a divider, after which the widths are
+   theirs and are remembered. */
+#parent-pane { flex: 1 1 0; }
+#current-pane { flex: 2 1 0; }
+#preview-pane { flex: 2 1 0; }
+#fit-pane { flex: 2.4 1 0; }
+
+.vsplit, .hsplit { flex: 0 0 6px; background: transparent; }
+.vsplit { cursor: col-resize; }
+.hsplit { cursor: row-resize; height: 6px; }
+.vsplit:hover, .hsplit:hover, .vsplit.dragging, .hsplit.dragging { background: var(--blue); }
+.vsplit[hidden], .hsplit[hidden] { display: none; }
+#lower[hidden] { display: none; }
+body.resizing { cursor: inherit; user-select: none; }
 
 .pane {
   border: 1px solid var(--line);

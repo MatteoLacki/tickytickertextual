@@ -648,6 +648,10 @@ function renderView() {
   const panel = $("view-panel");
   const views = availableViews();
   panel.hidden = !views.length;
+  // Nothing below means no row at all - a remembered height must not reserve
+  // a band of empty space.
+  $("lower").hidden = !views.length;
+  $("row-split").hidden = !views.length;
   if (!views.length) return;
   if (!views.some((v) => v.id === state.view)) state.view = views[0].id;
 
@@ -680,7 +684,7 @@ function renderView() {
 function renderFitPane() {
   const pane = $("fit-pane");
   pane.hidden = !state.fitInfo;
-  $("panes").classList.toggle("with-fit", Boolean(state.fitInfo));
+  $("fit-split").hidden = !state.fitInfo;
   if (!state.fitInfo) return;
   renderFit($("fit-body"));
 }
@@ -827,6 +831,122 @@ document.addEventListener("keydown", async (event) => {
   syncCursorMetadata();
 });
 
+/* --------------------------------------------------------------- splitters */
+
+const LAYOUT_KEY = "tickytickerweb.layout";
+
+function readLayout() {
+  try { return JSON.parse(localStorage.getItem(LAYOUT_KEY)) || {}; }
+  catch (error) { return {}; }
+}
+
+function writeLayout(layout) {
+  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); }
+  catch (error) { /* a browser that refuses storage still resizes, just forgets */ }
+}
+
+function applyLayout() {
+  const layout = readLayout();
+  if (layout.lower) $("lower").style.flex = `0 0 ${layout.lower}px`;
+  for (const [id, width] of Object.entries(layout.panes || {})) {
+    const pane = document.getElementById(id);
+    if (pane) pane.style.flex = `0 0 ${width}px`;
+  }
+}
+
+/* Freeze the current widths so a drag moves space between two neighbours
+   instead of every pane springing back to its proportion. */
+function freezePanes() {
+  const panes = [...document.querySelectorAll("#panes > .pane")].filter((p) => !p.hidden);
+  for (const pane of panes) pane.style.flex = `0 0 ${pane.getBoundingClientRect().width}px`;
+  return panes;
+}
+
+function storePanes() {
+  const layout = readLayout();
+  layout.panes = {};
+  for (const pane of document.querySelectorAll("#panes > .pane")) {
+    if (!pane.hidden && pane.style.flex) {
+      layout.panes[pane.id] = Math.round(pane.getBoundingClientRect().width);
+    }
+  }
+  writeLayout(layout);
+}
+
+function initSplitters() {
+  for (const handle of document.querySelectorAll("#panes .vsplit")) {
+    handle.addEventListener("mousedown", (event) => {
+      const before = handle.previousElementSibling;
+      const after = [...document.querySelectorAll("#panes > .pane")]
+        .find((p) => !p.hidden && p.compareDocumentPosition(handle) & Node.DOCUMENT_POSITION_PRECEDING);
+      if (!before || !after) return;
+      event.preventDefault();
+      freezePanes();
+      const startX = event.clientX;
+      const startBefore = before.getBoundingClientRect().width;
+      const startAfter = after.getBoundingClientRect().width;
+      handle.classList.add("dragging");
+      document.body.classList.add("resizing");
+
+      const move = (e) => {
+        const delta = Math.max(-startBefore + 80, Math.min(startAfter - 80, e.clientX - startX));
+        before.style.flex = `0 0 ${startBefore + delta}px`;
+        after.style.flex = `0 0 ${startAfter - delta}px`;
+      };
+      const stop = () => {
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", stop);
+        handle.classList.remove("dragging");
+        document.body.classList.remove("resizing");
+        storePanes();
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", stop);
+    });
+    handle.addEventListener("dblclick", () => {
+      for (const pane of document.querySelectorAll("#panes > .pane")) pane.style.flex = "";
+      const layout = readLayout();
+      delete layout.panes;
+      writeLayout(layout);
+    });
+  }
+
+  const row = $("row-split");
+  row.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    const lower = $("lower");
+    const startY = event.clientY;
+    const startHeight = lower.getBoundingClientRect().height;
+    row.classList.add("dragging");
+    document.body.classList.add("resizing");
+
+    const move = (e) => {
+      const height = Math.max(60, Math.min(window.innerHeight - 220, startHeight - (e.clientY - startY)));
+      lower.style.flex = `0 0 ${height}px`;
+      lower.style.maxHeight = "none";
+    };
+    const stop = () => {
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", stop);
+      row.classList.remove("dragging");
+      document.body.classList.remove("resizing");
+      const layout = readLayout();
+      layout.lower = Math.round(lower.getBoundingClientRect().height);
+      writeLayout(layout);
+    };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", stop);
+  });
+  row.addEventListener("dblclick", () => {
+    const lower = $("lower");
+    lower.style.flex = "";
+    lower.style.maxHeight = "";
+    const layout = readLayout();
+    delete layout.lower;
+    writeLayout(layout);
+  });
+}
+
 /* ------------------------------------------------------------- inactivity */
 
 function markActivity() {
@@ -899,11 +1019,15 @@ $("idle-restart").onclick = () => window.location.reload();
 
 const picker = {
   open: false, cwd: null, root: null, dirs: [], files: [],
-  parentDirs: [], cursor: 0, writable: false, naming: false,
+  parentDirs: [], cursor: 0, writable: false, naming: false, token: 0,
 };
 
 async function showSavePicker(path) {
+  // A move is a round trip. If the dialog is dismissed while one is in
+  // flight, the arriving listing must not put it back on screen.
+  const token = ++picker.token;
   const listing = await api(`/api/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+  if (token !== picker.token) return;
   picker.open = true;
   picker.cwd = listing.path;
   picker.root = listing.root;
@@ -914,6 +1038,7 @@ async function showSavePicker(path) {
   picker.parentDirs = [];
   if (listing.parent) {
     const up = await api(`/api/dirs?path=${encodeURIComponent(listing.parent)}`);
+    if (token !== picker.token) return;
     picker.parentDirs = up.dirs;
   }
   $("save-modal").hidden = false;
@@ -1043,6 +1168,7 @@ function renderSaveDir() {
 }
 
 function closePicker(chosen) {
+  picker.token += 1;          // abandon any listing still on its way
   picker.open = false;
   picker.naming = false;
   $("new-folder").hidden = true;
@@ -1136,13 +1262,20 @@ async function pickerKey(event) {
     state.session = started.session;
     renderSessions(started.active, started.max);
     setInterval(pingSession, 20000);
-    window.addEventListener("beforeunload", () => {
+    // pagehide fires where beforeunload does not - a reload, a bfcache
+    // navigation, a tab closed on mobile - so the seat comes back at once
+    // instead of waiting for the check-in grace period to lapse.
+    const release = () => {
+      if (!state.session) return;
       navigator.sendBeacon?.(
         "/api/session/end",
         new Blob([JSON.stringify({ session: state.session, jobs: [] })],
                  { type: "application/json" }),
       );
-    });
+      state.session = null;
+    };
+    window.addEventListener("pagehide", release);
+    window.addEventListener("beforeunload", release);
 
     const info = await api("/api/root");
     state.root = info.root;
@@ -1151,6 +1284,8 @@ async function pickerKey(event) {
     IDLE_WARNING_MS = IDLE_TIMEOUT_MS - info.idle_warning_minutes * 60 * 1000;
     state.pickedMeta = {};
     renderSaveDir();
+    initSplitters();
+    applyLayout();
     await load(state.root);
     setStatus("ready");
     await showSavePicker();

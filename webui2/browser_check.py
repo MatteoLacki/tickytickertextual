@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -20,7 +21,9 @@ results: list[tuple[str, str, str]] = []
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
+    # Printed as it happens, so an exception later still shows how far it got.
     results.append((PASS if ok else FAIL, name, detail))
+    print(f"  {PASS if ok else FAIL}  {name}  {detail}", flush=True)
 
 
 def run(url: str, shots: Path) -> int:
@@ -132,11 +135,61 @@ def run(url: str, shots: Path) -> int:
             }""")
             check("no column overlaps the next", not overlap, str(overlap[:3]))
 
+        # --- the dividers must actually move, and be remembered ---------------
+        panes_box = page.locator("#panes").bounding_box()
+        lower_before = page.locator("#lower").bounding_box()["height"]
+        row = page.locator("#row-split").bounding_box()
+        page.mouse.move(row["x"] + row["width"] / 2, row["y"] + row["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(row["x"] + row["width"] / 2, row["y"] - 120, steps=8)
+        page.mouse.up()
+        page.wait_for_timeout(250)
+        lower_after = page.locator("#lower").bounding_box()["height"]
+        check("the row divider resizes the worklist", lower_after > lower_before + 80,
+              f"{round(lower_before)} -> {round(lower_after)} px")
+
+        first = page.locator("#parent-pane").bounding_box()["width"]
+        handle = page.locator("#panes .vsplit").first.bounding_box()
+        page.mouse.move(handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(handle["x"] + 140, handle["y"] + handle["height"] / 2, steps=8)
+        page.mouse.up()
+        page.wait_for_timeout(250)
+        widened = page.locator("#parent-pane").bounding_box()["width"]
+        check("a column divider resizes its neighbours", widened > first + 80,
+              f"{round(first)} -> {round(widened)} px")
+
+        # Give the seat back before reloading, so repeated runs do not fill
+        # the session cap.
+        page.evaluate("""() => navigator.sendBeacon('/api/session/end',
+            new Blob([JSON.stringify({ session: state.session, jobs: [] })],
+                     { type: 'application/json' }))""")
+        page.wait_for_timeout(300)
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("#save-modal:not([hidden])", timeout=10_000)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#save-modal", state="hidden", timeout=5_000)
+        page.wait_for_timeout(400)
+        check("sizes survive a reload",
+              abs(page.locator("#parent-pane").bounding_box()["width"] - widened) < 12,
+              f"{round(page.locator('#parent-pane').bounding_box()['width'])} vs {round(widened)}")
+        page.screenshot(path=str(shots / "05-resized.png"))
+
+        check("the empty row collapses rather than reserving space",
+              page.locator("#lower").is_hidden())
+        if page.locator("#row-split").is_visible():
+            page.locator("#row-split").dblclick()
+        page.locator("#panes .vsplit").first.dblclick()
+        page.wait_for_timeout(300)
+        check("double-click resets a divider",
+              page.locator("#parent-pane").bounding_box()["width"] < widened - 50,
+              f"{round(page.locator('#parent-pane').bounding_box()['width'])} px")
+
         # --- where does "new folder" put the folder? --------------------------
         page.evaluate("showSavePicker()")
         page.wait_for_selector("#save-modal:not([hidden])", timeout=5_000)
         standing_in = page.locator("#save-path").inner_text()
-        name = "browser-check-scratch"
+        name = f"browser-check-{int(time.time())}"
         page.keyboard.press("n")
         page.wait_for_timeout(200)
         page.fill("#new-folder-name", name)
@@ -146,10 +199,12 @@ def run(url: str, shots: Path) -> int:
         check("new folder is made in the folder you are standing in",
               landed == f"{standing_in.rstrip('/')}/{name}", f"{standing_in} -> {landed}")
         check("and the picker steps into it", page.evaluate("picker.cwd") == landed, landed)
-        page.keyboard.press("h")          # back out before leaving
-        page.wait_for_timeout(400)
         page.keyboard.press("Escape")
         page.wait_for_selector("#save-modal", state="hidden", timeout=5_000)
+        try:                      # the app has no delete; tidy up on disk
+            Path(landed).rmdir()
+        except OSError:
+            pass
 
         # --- the manual must actually open a tab -----------------------------
         manual = page.locator("#actionbar a", has_text="manual")
@@ -172,9 +227,6 @@ def run(url: str, shots: Path) -> int:
         check("no javascript errors", not problems, "; ".join(problems[:3]))
         browser.close()
 
-    width = max(len(name) for _, name, _ in results)
-    for status, name, detail in results:
-        print(f"  {status}  {name.ljust(width)}  {detail}")
     failed = sum(1 for status, _, _ in results if status == FAIL)
     print(f"\n{len(results) - failed}/{len(results)} checks passed · screenshots in {shots}")
     return 1 if failed else 0
