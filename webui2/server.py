@@ -38,6 +38,7 @@ app = FastAPI()
 ROOT = Path("/mnt/ms/RAW")
 SAVE_ROOT = Path("/mnt/ms")
 SESSION = {"idle_timeout_minutes": 30, "idle_warning_minutes": 5, "max_sessions": 3}
+UI_LABEL = ""
 SESSIONS: dict[str, float] = {}          # session id -> last time it checked in
 SESSIONS_LOCK = threading.Lock()
 JOBS: dict[str, "Job"] = {}
@@ -617,6 +618,7 @@ def api_root() -> dict:
         "idle_timeout_minutes": SESSION["idle_timeout_minutes"],
         "idle_warning_minutes": SESSION["idle_warning_minutes"],
         "max_sessions": int(SESSION["max_sessions"]),
+        "label": UI_LABEL,
     }
 
 
@@ -919,7 +921,7 @@ def load_config(path: Path) -> dict:
 
 
 def main() -> None:
-    global ROOT, SAVE_ROOT, SESSION
+    global ROOT, SAVE_ROOT, SESSION, UI_LABEL
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("working_directory", nargs="?", type=Path,
                         help="the .d store to browse (overrides paths.data)")
@@ -939,6 +941,7 @@ def main() -> None:
         "idle_warning_minutes": float(session.get("idle_warning_minutes", 5)),
         "max_sessions": int(session.get("max_sessions", 3)),
     }
+    UI_LABEL = str(config.get("ui", {}).get("label", ""))
     data = args.working_directory or Path(paths.get("data", "/mnt/ms/RAW"))
     results = args.results or Path(paths.get("results", "~/tickytickerresults"))
     ROOT = data.expanduser().resolve(strict=True)

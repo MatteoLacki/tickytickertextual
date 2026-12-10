@@ -41,6 +41,14 @@ body {
 }
 #titlebar .title { font-weight: bold; }
 #titlebar .subtitle { color: var(--dim); }
+#titlebar .deploy {
+  color: var(--amber);
+  font-size: 0.85em;
+  letter-spacing: 0.06em;
+  border: 1px solid var(--line);
+  padding: 0 6px;
+}
+#titlebar .deploy:empty { display: none; }
 #titlebar .clock { position: absolute; right: 8px; color: var(--dim); }
 #titlebar .sessions { color: var(--dim); }
 #titlebar .sessions.full { color: var(--amber); }

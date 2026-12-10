@@ -22,3 +22,8 @@ idle_warning_minutes = 5
 # How many people may use the app at once. A session is released when its tab
 # closes, when it times out, or when it stops checking in.
 max_sessions = 3
+
+[ui]
+# Shown next to the app name in the title bar. Says which machine this is, so
+# two deployments are not mistaken for each other - change it per install.
+label = "ON TRUENAS IN TickyTickerLXC"

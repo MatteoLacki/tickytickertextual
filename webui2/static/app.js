@@ -1076,6 +1076,7 @@ async function pickerKey(event) {
 
     const info = await api("/api/root");
     state.root = info.root;
+    $("deploy").textContent = info.label || "";
     IDLE_TIMEOUT_MS = info.idle_timeout_minutes * 60 * 1000;
     IDLE_WARNING_MS = IDLE_TIMEOUT_MS - info.idle_warning_minutes * 60 * 1000;
     state.pickedMeta = {};
