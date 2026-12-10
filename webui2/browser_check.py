@@ -1,0 +1,189 @@
+"""Drive the real UI in a real browser and report what a person would see.
+
+The stub-DOM tests check logic; they cannot tell you an image collapsed to
+zero height, a popup blocker ate a link, or a key reached the browser. This
+does, by loading the page in headless Chromium and looking.
+
+    /root/tickyticker/vtest/bin/python3 webui2/browser_check.py [--url URL] [--shots DIR]
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+PASS, FAIL = "ok  ", "FAIL"
+results: list[tuple[str, str, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    results.append((PASS if ok else FAIL, name, detail))
+
+
+def run(url: str, shots: Path) -> int:
+    shots.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as play:
+        browser = play.chromium.launch()
+        context = browser.new_context(viewport={"width": 1600, "height": 950})
+        page = context.new_page()
+        problems: list[str] = []
+        page.on("pageerror", lambda error: problems.append(f"page error: {error}"))
+        page.on("console", lambda m: problems.append(f"console {m.type}: {m.text}")
+                if m.type == "error" else None)
+
+        page.goto(url, wait_until="networkidle")
+
+        # --- the save dialog owns the screen first -------------------------
+        page.wait_for_selector("#save-modal:not([hidden])", timeout=10_000)
+        panes = page.locator("#save-modal .picker-panes .pane").count()
+        check("save dialog shows three panes", panes == 3, f"{panes} panes")
+        page.screenshot(path=str(shots / "01-save-dialog.png"))
+
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#save-modal", state="hidden", timeout=5_000)
+
+        # --- the file browser ----------------------------------------------
+        page.wait_for_selector("#current-body .row", timeout=10_000)
+        check("file listing rendered", page.locator("#current-body .row").count() > 0)
+        check("deployment label shown", page.locator("#deploy").inner_text().strip() != "")
+        check("session count shown", "sessions" in page.locator("#sessions").inner_text())
+        page.screenshot(path=str(shots / "02-browser.png"))
+
+        # --- keys must not escape to the browser ----------------------------
+        before = page.evaluate("state.cursor")
+        page.keyboard.press("j")
+        check("j moves the cursor", page.evaluate("state.cursor") != before)
+        page.keyboard.press("x")          # not bound in this pane; must be swallowed
+        check("x outside :selected: is explained, not ignored",
+              "selected" in page.locator("#status").inner_text().lower(),
+              page.locator("#status").inner_text())
+
+        # --- cursor wraps, as in yazi ---------------------------------------
+        page.keyboard.press("g")
+        page.wait_for_timeout(150)
+        count = page.evaluate("state.entries.length")
+        page.keyboard.press("k")          # up from the first entry
+        page.wait_for_timeout(150)
+        check("up from the first wraps to the last",
+              page.evaluate("state.cursor") == count - 1,
+              f"cursor={page.evaluate('state.cursor')} of {count}")
+        page.keyboard.press("j")          # down from the last
+        page.wait_for_timeout(150)
+        check("down from the last wraps to the first", page.evaluate("state.cursor") == 0,
+              f"cursor={page.evaluate('state.cursor')}")
+
+        # --- go to a folder that actually holds datasets ---------------------
+        # Found through the API rather than by guessing with keystrokes, so the
+        # check does not depend on what the store happens to look like.
+        folder = page.evaluate("""async () => {
+          const seen = [];
+          const walk = async (path, depth) => {
+            if (depth > 4 || seen.length) return;
+            const r = await fetch(`/api/ls?path=${encodeURIComponent(path)}`);
+            const listing = await r.json();
+            if (listing.datasets.length) { seen.push(listing.path); return; }
+            for (const f of listing.folders.slice(0, 6)) await walk(f.path, depth + 1);
+          };
+          await walk(state.root, 0);
+          return seen[0] || null;
+        }""")
+        if folder:
+            page.evaluate("path => load(path)", folder)
+            page.wait_for_timeout(800)
+        has_datasets = page.locator("#current-body .row.dataset").count() > 0
+        check("reached a folder with .d datasets", has_datasets,
+              page.locator("#pathbar").inner_text())
+
+        if has_datasets:
+            page.locator("#current-body .row.dataset").first.click()
+            page.wait_for_timeout(600)
+            check("selection pane shows dataset details",
+                  "Description" in page.locator("#preview-body").inner_text(),
+                  page.locator("#preview-body").inner_text()[:60].replace("\n", " "))
+            page.keyboard.press(" ")
+            page.wait_for_timeout(400)
+            check("worklist appears once something is picked",
+                  not page.locator("#view-panel").is_hidden())
+            page.screenshot(path=str(shots / "03-selected.png"))
+
+            # columns must line up: every row's cell widths identical
+            widths = page.evaluate("""() => {
+              const rows = [...document.querySelectorAll('#view-body .row')];
+              return rows.map(r => [...r.children].map(c => Math.round(c.getBoundingClientRect().width)));
+            }""")
+            aligned = len(widths) > 1 and all(w == widths[0] for w in widths)
+            check("worklist columns line up", aligned, f"{widths[:2]}")
+
+            # nothing may be painted over its neighbour
+            overlap = page.evaluate("""() => {
+              const bad = [];
+              for (const row of document.querySelectorAll('#view-body .row')) {
+                const cells = [...row.children];
+                for (let i = 1; i < cells.length; i++) {
+                  const left = cells[i - 1].getBoundingClientRect();
+                  const right = cells[i].getBoundingClientRect();
+                  if (left.right > right.left + 1) bad.push([i, Math.round(left.right - right.left)]);
+                }
+              }
+              return bad;
+            }""")
+            check("no column overlaps the next", not overlap, str(overlap[:3]))
+
+        # --- where does "new folder" put the folder? --------------------------
+        page.evaluate("showSavePicker()")
+        page.wait_for_selector("#save-modal:not([hidden])", timeout=5_000)
+        standing_in = page.locator("#save-path").inner_text()
+        name = "browser-check-scratch"
+        page.keyboard.press("n")
+        page.wait_for_timeout(200)
+        page.fill("#new-folder-name", name)
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(800)
+        landed = page.locator("#save-path").inner_text()
+        check("new folder is made in the folder you are standing in",
+              landed == f"{standing_in.rstrip('/')}/{name}", f"{standing_in} -> {landed}")
+        check("and the picker steps into it", page.evaluate("picker.cwd") == landed, landed)
+        page.keyboard.press("h")          # back out before leaving
+        page.wait_for_timeout(400)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#save-modal", state="hidden", timeout=5_000)
+
+        # --- the manual must actually open a tab -----------------------------
+        manual = page.locator("#actionbar a", has_text="manual")
+        check("manual control is a link", manual.count() == 1,
+              f"href={manual.first.get_attribute('href') if manual.count() else 'none'}")
+        if manual.count():
+            with context.expect_page(timeout=10_000) as opened:
+                manual.first.click()
+            tab = opened.value
+            tab.wait_for_load_state()
+            check("manual opens in a new tab", "/manual" in tab.url, tab.url)
+            check("manual has content", "tickytickerweb" in tab.content())
+            figures = tab.evaluate("""() => [...document.images].map(i =>
+                ({ src: i.currentSrc.split('/').pop(), w: i.naturalWidth, h: i.naturalHeight }))""")
+            check("manual figures load",
+                  bool(figures) and all(f["w"] > 0 for f in figures), str(figures))
+            tab.screenshot(path=str(shots / "04-manual.png"), full_page=True)
+            tab.close()
+
+        check("no javascript errors", not problems, "; ".join(problems[:3]))
+        browser.close()
+
+    width = max(len(name) for _, name, _ in results)
+    for status, name, detail in results:
+        print(f"  {status}  {name.ljust(width)}  {detail}")
+    failed = sum(1 for status, _, _ in results if status == FAIL)
+    print(f"\n{len(results) - failed}/{len(results)} checks passed · screenshots in {shots}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default="http://127.0.0.1:8600/")
+    parser.add_argument("--shots", type=Path,
+                        default=Path("/tmp/claude-0/s/993874353253/scratchpad/shots"))
+    args = parser.parse_args()
+    sys.exit(run(args.url, args.shots))

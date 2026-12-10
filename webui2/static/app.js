@@ -94,6 +94,12 @@ const CLAIMED_KEYS = new Set([
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
 ]);
 
+/* Cursors wrap, as in yazi: up from the first entry lands on the last. */
+function wrap(index, delta, count) {
+  if (count <= 0) return 0;
+  return (index + delta + count) % count;
+}
+
 function keyButton(key, label, run, extra = "", href = null) {
   const node = document.createElement(href ? "a" : "button");
   node.className = `action ${extra}`.trim();
@@ -125,10 +131,10 @@ function renderActions() {
 
 function moveCursor(step) {
   if (state.focusPane === "selected") {
-    state.selCursor = Math.max(0, Math.min(state.picked.length - 1, state.selCursor + step));
+    state.selCursor = wrap(state.selCursor, step, state.picked.length);
     renderPanes();
   } else {
-    state.cursor = Math.max(0, Math.min(state.entries.length - 1, state.cursor + step));
+    state.cursor = wrap(state.cursor, step, state.entries.length);
     renderPanes();
     syncCursorMetadata();
   }
@@ -788,8 +794,8 @@ document.addEventListener("keydown", async (event) => {
 
   if (state.focusPane === "selected") {
     const lastRow = state.picked.length - 1;
-    if (key === "j" || key === "ArrowDown") state.selCursor = Math.min(lastRow, state.selCursor + 1);
-    else if (key === "k" || key === "ArrowUp") state.selCursor = Math.max(0, state.selCursor - 1);
+    if (key === "j" || key === "ArrowDown") state.selCursor = wrap(state.selCursor, 1, state.picked.length);
+    else if (key === "k" || key === "ArrowUp") state.selCursor = wrap(state.selCursor, -1, state.picked.length);
     else if (key === "g") state.selCursor = 0;
     else if (key === "G") state.selCursor = Math.max(0, lastRow);
     else if (key === " ") { mine(); toggleHela(); return; }
@@ -803,8 +809,8 @@ document.addEventListener("keydown", async (event) => {
   }
 
   const last = state.entries.length - 1;
-  if (key === "j" || key === "ArrowDown") state.cursor = Math.min(last, state.cursor + 1);
-  else if (key === "k" || key === "ArrowUp") state.cursor = Math.max(0, state.cursor - 1);
+  if (key === "j" || key === "ArrowDown") state.cursor = wrap(state.cursor, 1, state.entries.length);
+  else if (key === "k" || key === "ArrowUp") state.cursor = wrap(state.cursor, -1, state.entries.length);
   else if (key === "g") state.cursor = 0;
   else if (key === "G") state.cursor = Math.max(0, last);
   else if (key === "l" || key === "ArrowRight" || key === "Enter") { mine(); await activate(); return; }
@@ -929,7 +935,7 @@ function renderPicker() {
   const keys = $("save-keys");
   keys.innerHTML = "";
   const step = (delta) => {
-    picker.cursor = Math.max(0, Math.min(picker.dirs.length - 1, picker.cursor + delta));
+    picker.cursor = wrap(picker.cursor, delta, picker.dirs.length);
     renderPicker();
   };
   const nav = [
@@ -1085,8 +1091,8 @@ async function pickerKey(event) {
     return;   // every other key belongs to the text box
   }
   const last = picker.dirs.length - 1;
-  if (key === "j" || key === "ArrowDown") picker.cursor = Math.min(last, picker.cursor + 1);
-  else if (key === "k" || key === "ArrowUp") picker.cursor = Math.max(0, picker.cursor - 1);
+  if (key === "j" || key === "ArrowDown") picker.cursor = wrap(picker.cursor, 1, picker.dirs.length);
+  else if (key === "k" || key === "ArrowUp") picker.cursor = wrap(picker.cursor, -1, picker.dirs.length);
   else if (key === "g") picker.cursor = 0;
   else if (key === "G") picker.cursor = Math.max(0, last);
   else if (key === "l" || key === "ArrowRight" || key === "Enter") {
