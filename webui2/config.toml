@@ -8,7 +8,7 @@
 # The .d datasets to browse. Never written to.
 data = "/mnt/ms/RAW"
 # Where saved results land, one timestamped folder per run. Created if missing.
-results = "~/tickytickerresults"
+results = "/mnt/data/processed/tickyticker"
 
 [server]
 host = "0.0.0.0"
