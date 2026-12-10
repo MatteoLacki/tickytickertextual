@@ -72,33 +72,71 @@ function actions() {
   return list;
 }
 
+function keyButton(key, label, run, extra = "") {
+  const button = document.createElement("button");
+  button.className = `action ${extra}`.trim();
+  button.innerHTML = `<span class="key">${key}</span> ${label}`;
+  button.onclick = async () => {
+    if (state.busy) return;
+    try { await run(); } catch (error) { setStatus(String(error), "error"); }
+  };
+  return button;
+}
+
 function renderActions() {
   const container = $("actionbar");
   container.innerHTML = "";
   const available = actions();
   container.hidden = !available.length;
   for (const action of available) {
-    const button = document.createElement("button");
-    button.className = action.primary ? "action primary" : "action";
-    button.innerHTML = `<span class="key">${action.key}</span> ${action.label}`;
-    button.onclick = async () => {
-      if (state.busy) return;
-      try { await action.run(); } catch (error) { setStatus(String(error), "error"); }
-    };
-    container.appendChild(button);
+    container.appendChild(
+      keyButton(action.key, action.label, action.run, action.primary ? "primary" : "")
+    );
   }
 }
 
+function moveCursor(step) {
+  if (state.focusPane === "selected") {
+    state.selCursor = Math.max(0, Math.min(state.picked.length - 1, state.selCursor + step));
+    renderPanes();
+  } else {
+    state.cursor = Math.max(0, Math.min(state.entries.length - 1, state.cursor + step));
+    renderPanes();
+    syncCursorMetadata();
+  }
+}
+
+function goUp() {
+  if (state.cwd !== state.root) return open(state.cwd.replace(/\/[^/]+$/, "") || "/");
+  setStatus("Already at the configured root");
+}
+
+function focusPane(which) {
+  state.focusPane = which;
+  renderPanes();
+}
+
+/* Every key the UI advertises is also a button, for anyone who would rather
+   click - or whose browser has already claimed that key. */
 function keyHints() {
-  const hints =
-    state.focusPane === "selected"
-      ? [["j/k ↑↓", "move"], ["space", "toggle HeLa"], ["Enter", "fit reference"],
-         ["x/Del", "remove"], ["Ctrl+↑", "back to files"]]
-      : [["j/k ↑↓", "move"], ["l/→/Enter", "open"], ["h/←", "up"], ["space", "select"]];
-  if (state.picked.length && state.focusPane === "current") hints.push(["Ctrl+↓", ":selected:"]);
-  $("keys").innerHTML = hints
-    .map(([k, label]) => `<span class="key">${k}</span> ${label}`)
-    .join("  ·  ");
+  const bar = $("keys");
+  bar.innerHTML = "";
+  const nav = state.focusPane === "selected"
+    ? [["k ↑", "up", () => moveCursor(-1)],
+       ["j ↓", "down", () => moveCursor(1)],
+       ["space", "toggle HeLa", toggleHela],
+       ["Enter", "reference", chooseReference],
+       ["x", "remove", removeSelected],
+       ["Ctrl+↑", "files", () => focusPane("current")]]
+    : [["k ↑", "up", () => moveCursor(-1)],
+       ["j ↓", "down", () => moveCursor(1)],
+       ["l →", "open", activate],
+       ["h ←", "parent", goUp],
+       ["space", "select", toggleSelect]];
+  if (state.picked.length && state.focusPane === "current") {
+    nav.push(["Ctrl+↓", ":selected:", () => focusPane("selected")]);
+  }
+  for (const [key, label, run] of nav) bar.appendChild(keyButton(key, label, run, "nav"));
 }
 
 function isHela(path) {
@@ -824,10 +862,26 @@ function renderPicker() {
   $("save-path").textContent = picker.cwd;
   $("save-note").textContent = picker.writable
     ? "" : "this folder is not writable — choose another";
-  $("save-keys").innerHTML =
-    `<span class="key">j/k ↑↓</span> move · <span class="key">l/→/Enter</span> open · `
-    + `<span class="key">h/←</span> up · <span class="key">n</span> new folder · `
-    + `<span class="key">s</span> save here · <span class="key">Esc</span> don't save`;
+  const keys = $("save-keys");
+  keys.innerHTML = "";
+  const step = (delta) => {
+    picker.cursor = Math.max(0, Math.min(picker.dirs.length - 1, picker.cursor + delta));
+    renderPicker();
+  };
+  const nav = [
+    ["k ↑", "up", () => step(-1)],
+    ["j ↓", "down", () => step(1)],
+    ["l →", "open", () => {
+      const entry = picker.dirs[picker.cursor];
+      if (entry) return showSavePicker(entry.path);
+    }],
+    ["h ←", "parent", () => {
+      if (picker.cwd !== picker.root) {
+        return showSavePicker(picker.cwd.replace(/\/[^/]+$/, "") || "/");
+      }
+    }],
+  ];
+  for (const [key, label, run] of nav) keys.appendChild(keyButton(key, label, run, "nav"));
 
   const parent = $("save-parent");
   parent.innerHTML = "";
@@ -968,13 +1022,20 @@ async function pickerKey(event) {
 }
 
 (async () => {
-  const info = await api("/api/root");
-  state.root = info.root;
-  IDLE_TIMEOUT_MS = info.idle_timeout_minutes * 60 * 1000;
-  IDLE_WARNING_MS = IDLE_TIMEOUT_MS - info.idle_warning_minutes * 60 * 1000;
-  state.pickedMeta = {};
-  renderSaveDir();
-  await load(root);
-  setStatus("ready");
-  await showSavePicker();
+  // Anything thrown in here used to vanish into an unhandled rejection,
+  // taking the rest of startup with it in silence.
+  try {
+    const info = await api("/api/root");
+    state.root = info.root;
+    IDLE_TIMEOUT_MS = info.idle_timeout_minutes * 60 * 1000;
+    IDLE_WARNING_MS = IDLE_TIMEOUT_MS - info.idle_warning_minutes * 60 * 1000;
+    state.pickedMeta = {};
+    renderSaveDir();
+    await load(state.root);
+    setStatus("ready");
+    await showSavePicker();
+  } catch (error) {
+    setStatus(`startup failed: ${error}`, "error");
+    throw error;
+  }
 })();

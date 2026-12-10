@@ -259,7 +259,7 @@ body {
 .action.primary .key { color: var(--bg); background: var(--amber); border-color: var(--amber); }
 
 #statusbar {
-  height: 22px;
+  min-height: 24px;
   line-height: 22px;
   background: var(--panel-2);
   color: var(--dim);
@@ -269,7 +269,17 @@ body {
   gap: 2em;
   flex: 0 0 auto;
 }
-#statusbar #keys { color: var(--dim); white-space: nowrap; overflow: hidden; }
+#statusbar #keys { display: flex; gap: 4px; align-items: center; overflow-x: auto; }
+/* The navigation keys are buttons too, just quieter ones. */
+.action.nav {
+  padding: 0 6px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--dim);
+  line-height: 18px;
+}
+.action.nav:hover { background: var(--panel); border-color: var(--line); color: var(--text); }
+.action.nav .key { border-color: transparent; padding: 0 2px; margin-right: 3px; }
 
 #save-modal, #idle-modal, #settings-modal {
   position: fixed;
