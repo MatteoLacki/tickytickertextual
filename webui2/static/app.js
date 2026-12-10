@@ -23,7 +23,7 @@ const state = {
   selCursor: 0,
   helaOverride: {},       // path -> bool, when the auto-detection is wrong
   combined: false,        // one shared-scale chromatogram, or one per dataset
-  view: "fit",            // which picture the right-hand panel is showing
+  view: "selected",       // which tab the bottom panel is showing
   fitInfo: null,
   saveDir: null,          // where results are written, if the user picked a place
   lastActivity: Date.now(),
@@ -53,8 +53,12 @@ function setStatus(text, cls = "") {
   $("status").textContent = text;
 }
 
+function openManual() {
+  window.open("/manual", "_blank", "noopener");
+}
+
 function actions() {
-  const list = [];
+  const list = [{ key: "?", label: "manual", run: openManual }];
   if (state.picked.length) list.push({ key: "s", label: "settings", run: openSettings });
   if (state.picked.some(isHela) && !state.fitLine)
     list.push({ key: "f", label: "estimate charge split", run: startFit, primary: true });
@@ -229,7 +233,7 @@ function renderPanes() {
   }
 
   renderPreview();
-  renderSelected();
+  renderFitPane();
   renderView();
   renderActions();
   keyHints();
@@ -275,18 +279,8 @@ async function renderPreview() {
   body.appendChild(row("", [{ text: entry.path, cls: "grow dim" }]));
 }
 
-function renderSelected() {
-  const pane = $("selected-pane");
-  if (!state.picked.length) {
-    pane.hidden = true;
-    pane.classList.remove("focused");
-    $("current-pane").classList.add("focused");
-    return;
-  }
-  pane.hidden = false;
-  const body = $("selected-body");
-  body.innerHTML = "";
-
+function renderSelectedInto(body) {
+  if (!state.picked.length) return;
   const withResults = state.ticRows.length > 0;
   const pct = (v) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
 
@@ -345,7 +339,6 @@ function renderSelected() {
     body.appendChild(element);
   });
   $("current-pane").classList.toggle("focused", state.focusPane === "current");
-  pane.classList.toggle("focused", state.focusPane === "selected");
 }
 
 // -------------------------------------------------------------------- actions
@@ -569,13 +562,13 @@ async function acceptFit() {
     done = await poll(job, (j) => {
       state.ticRows = j.results || [];
       setStatus(`${bar(j.progress)}  ${j.message}`, "busy");
-      renderSelected();
+      renderView();
     });
   } finally {
     state.busy = null;
   }
   state.ticRows = done.results || [];
-  renderSelected();
+  renderView();
   if (done.error) { setStatus(done.error, "error"); return; }
   state.view = "chromatograms";   // the new pictures are what you want to see
   renderView();
@@ -606,7 +599,7 @@ function toggleCombined() {
 
 function availableViews() {
   const views = [];
-  if (state.fitInfo) views.push({ id: "fit", label: "charge separator" });
+  if (state.picked.length) views.push({ id: "selected", label: ":selected:" });
   if (state.ticRows.some((r) => r.qq !== undefined))
     views.push({ id: "chromatograms", label: "chromatograms" });
   return views;
@@ -638,8 +631,19 @@ function renderView() {
 
   const body = $("view-body");
   body.innerHTML = "";
-  if (state.view === "fit") renderFit(body);
+  if (state.view === "selected") renderSelectedInto(body);
   else renderChromatograms(body);
+  panel.classList.toggle(
+    "focused", state.focusPane === "selected" && state.view === "selected");
+}
+
+/* The fit has a pane of its own in the top row now, beside the file panes. */
+function renderFitPane() {
+  const pane = $("fit-pane");
+  pane.hidden = !state.fitInfo;
+  $("panes").classList.toggle("with-fit", Boolean(state.fitInfo));
+  if (!state.fitInfo) return;
+  renderFit($("fit-body"));
 }
 
 function renderFit(body) {

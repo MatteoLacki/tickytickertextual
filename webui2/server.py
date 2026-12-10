@@ -610,6 +610,15 @@ def api_session_ping(payload: dict) -> dict:
         return {"alive": alive, "active": len(SESSIONS), "max": int(SESSION["max_sessions"])}
 
 
+@app.get("/manual", response_class=HTMLResponse)
+def manual() -> Response:
+    """The user manual, opened in its own tab from the app."""
+    path = HERE / "static" / "manual.html"
+    if not path.is_file():
+        raise HTTPException(404, "manual not installed")
+    return HTMLResponse(path.read_text(encoding="utf-8"), headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/root")
 def api_root() -> dict:
     return {
