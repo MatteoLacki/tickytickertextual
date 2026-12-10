@@ -10,6 +10,7 @@
   <header id="titlebar">
     <span class="title">tickytickerweb</span>
     <span class="subtitle">read-only · on-demand</span>
+    <span class="sessions" id="sessions" title="people using the app right now"></span>
     <span class="savedir" id="savedir" title="click to change where results are saved"></span>
     <span class="idle" id="idle"></span>
     <span class="clock" id="clock"></span>
@@ -59,6 +60,14 @@
         <span class="hint" id="save-note"></span>
         <span class="hint" id="save-keys"></span>
       </div>
+    </div>
+  </div>
+
+  <div id="full-modal" hidden>
+    <div class="modal">
+      <div class="modal-title">all sessions are in use</div>
+      <div id="full-body"></div>
+      <div class="modal-foot"><button class="action primary" id="full-retry">try again</button></div>
     </div>
   </div>
 

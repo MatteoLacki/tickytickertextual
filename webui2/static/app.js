@@ -28,6 +28,8 @@ const state = {
   saveDir: null,          // where results are written, if the user picked a place
   lastActivity: Date.now(),
   expired: false,
+  session: null,
+  sessions: null,
 };
 
 // Replaced at startup by whatever the config says.
@@ -773,15 +775,14 @@ for (const name of ["keydown", "mousedown", "wheel", "touchstart"]) {
 async function expireSession() {
   state.expired = true;
   const jobs = [state.fitJob, state.ticJob].filter(Boolean);
-  if (jobs.length) {
-    try {
-      await api("/api/session/end", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jobs }),
-      });
-    } catch (error) { /* the server will forget them anyway */ }
-  }
+  try {
+    await api("/api/session/end", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobs, session: state.session }),
+    });
+  } catch (error) { /* the server times it out anyway */ }
+  state.session = null;
   const rows = state.ticRows.filter((r) => r.qq !== undefined);
   const minutes = Math.round(IDLE_TIMEOUT_MS / 60000);
   $("idle-body").innerHTML = rows.length
@@ -935,6 +936,32 @@ async function previewFolder(path, into) {
   }
 }
 
+function renderSessions(active, max) {
+  if (active === undefined) return;
+  state.sessions = { active, max };
+  const element = $("sessions");
+  element.textContent = `${active}/${max} sessions`;
+  element.className = active >= max ? "sessions full" : "sessions";
+}
+
+/* Checking in both keeps this session counted and refreshes the number of
+   other people in the app. */
+async function pingSession() {
+  if (!state.session || state.expired) return;
+  try {
+    const info = await api("/api/session/ping", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session: state.session }),
+    });
+    renderSessions(info.active, info.max);
+    if (!info.alive) {            // the server forgot us - we were gone too long
+      state.session = null;
+      expireSession();
+    }
+  } catch (error) { /* a blip should not end the session */ }
+}
+
 function renderSaveDir() {
   const element = $("savedir");
   element.innerHTML = state.saveDir
@@ -1025,6 +1052,28 @@ async function pickerKey(event) {
   // Anything thrown in here used to vanish into an unhandled rejection,
   // taking the rest of startup with it in silence.
   try {
+    let started;
+    try {
+      started = await api("/api/session/start", { method: "POST" });
+    } catch (error) {
+      $("full-body").innerHTML =
+        `<div class="hint">${String(error).replace(/^Error:\s*\d+\s*/, "")}</div>`;
+      $("full-modal").hidden = false;
+      $("full-retry").onclick = () => window.location.reload();
+      setStatus("all sessions are in use", "error");
+      return;
+    }
+    state.session = started.session;
+    renderSessions(started.active, started.max);
+    setInterval(pingSession, 20000);
+    window.addEventListener("beforeunload", () => {
+      navigator.sendBeacon?.(
+        "/api/session/end",
+        new Blob([JSON.stringify({ session: state.session, jobs: [] })],
+                 { type: "application/json" }),
+      );
+    });
+
     const info = await api("/api/root");
     state.root = info.root;
     IDLE_TIMEOUT_MS = info.idle_timeout_minutes * 60 * 1000;

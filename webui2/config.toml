@@ -19,3 +19,6 @@ port = 8600
 # A running analysis counts as activity and pauses the countdown.
 idle_timeout_minutes = 60
 idle_warning_minutes = 5
+# How many people may use the app at once. A session is released when its tab
+# closes, when it times out, or when it stops checking in.
+max_sessions = 3

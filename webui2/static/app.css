@@ -42,6 +42,8 @@ body {
 #titlebar .title { font-weight: bold; }
 #titlebar .subtitle { color: var(--dim); }
 #titlebar .clock { position: absolute; right: 8px; color: var(--dim); }
+#titlebar .sessions { color: var(--dim); }
+#titlebar .sessions.full { color: var(--amber); }
 #titlebar .savedir {
   color: var(--dim);
   cursor: pointer;
@@ -281,7 +283,7 @@ body {
 .action.nav:hover { background: var(--panel); border-color: var(--line); color: var(--text); }
 .action.nav .key { border-color: transparent; padding: 0 2px; margin-right: 3px; }
 
-#save-modal, #idle-modal, #settings-modal {
+#save-modal, #idle-modal, #full-modal, #settings-modal {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.7);
@@ -289,7 +291,7 @@ body {
   align-items: center;
   justify-content: center;
 }
-#save-modal[hidden], #idle-modal[hidden], #settings-modal[hidden] { display: none; }
+#save-modal[hidden], #idle-modal[hidden], #full-modal[hidden], #settings-modal[hidden] { display: none; }
 .modal {
   background: var(--panel);
   border: 1px solid var(--blue);

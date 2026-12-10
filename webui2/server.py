@@ -37,7 +37,9 @@ SERIES_COLORS = ["#58a6ff", "#ffb86c", "#7ee787", "#ff7b72", "#d2a8ff",
 app = FastAPI()
 ROOT = Path("/mnt/ms/RAW")
 SAVE_ROOT = Path("/mnt/ms")
-SESSION = {"idle_timeout_minutes": 30, "idle_warning_minutes": 5}
+SESSION = {"idle_timeout_minutes": 30, "idle_warning_minutes": 5, "max_sessions": 3}
+SESSIONS: dict[str, float] = {}          # session id -> last time it checked in
+SESSIONS_LOCK = threading.Lock()
 JOBS: dict[str, "Job"] = {}
 
 
@@ -565,6 +567,48 @@ def index() -> Response:
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
+# A live page checks in every 20 seconds, so three missed check-ins means the
+# tab is gone - closed, reloaded, crashed or asleep. Tying this to the idle
+# timeout instead would hold a slot for an hour after a browser died.
+SESSION_GRACE_SECONDS = 90
+
+
+def _prune_sessions() -> None:
+    """Forget sessions that stopped checking in. Done under the same lock that
+    hands them out, so the count and the cap cannot disagree."""
+    cutoff = time.monotonic() - SESSION_GRACE_SECONDS
+    for key in [k for k, seen in SESSIONS.items() if seen < cutoff]:
+        SESSIONS.pop(key, None)
+
+
+@app.post("/api/session/start")
+def api_session_start() -> dict:
+    with SESSIONS_LOCK:
+        _prune_sessions()
+        limit = int(SESSION["max_sessions"])
+        if len(SESSIONS) >= limit:
+            raise HTTPException(
+                503,
+                f"All {limit} sessions are in use right now. "
+                "Please try again once someone finishes.",
+            )
+        session_id = uuid.uuid4().hex
+        SESSIONS[session_id] = time.monotonic()
+        return {"session": session_id, "active": len(SESSIONS), "max": limit}
+
+
+@app.post("/api/session/ping")
+def api_session_ping(payload: dict) -> dict:
+    """Keeps a session alive and reports how many are open."""
+    with SESSIONS_LOCK:
+        _prune_sessions()
+        session_id = payload.get("session")
+        alive = session_id in SESSIONS
+        if alive:
+            SESSIONS[session_id] = time.monotonic()
+        return {"alive": alive, "active": len(SESSIONS), "max": int(SESSION["max_sessions"])}
+
+
 @app.get("/api/root")
 def api_root() -> dict:
     return {
@@ -572,6 +616,7 @@ def api_root() -> dict:
         "results_root": str(SAVE_ROOT),
         "idle_timeout_minutes": SESSION["idle_timeout_minutes"],
         "idle_warning_minutes": SESSION["idle_warning_minutes"],
+        "max_sessions": int(SESSION["max_sessions"]),
     }
 
 
@@ -658,7 +703,9 @@ def api_session_end(payload: dict) -> dict:
     """Let an expired session drop whatever it was holding on the server."""
     for job_id in payload.get("jobs", []):
         JOBS.pop(job_id, None)
-    return {"ok": True}
+    with SESSIONS_LOCK:
+        SESSIONS.pop(payload.get("session"), None)
+        return {"ok": True, "active": len(SESSIONS)}
 
 
 @app.post("/api/fit")
@@ -890,6 +937,7 @@ def main() -> None:
     SESSION = {
         "idle_timeout_minutes": float(session.get("idle_timeout_minutes", 30)),
         "idle_warning_minutes": float(session.get("idle_warning_minutes", 5)),
+        "max_sessions": int(session.get("max_sessions", 3)),
     }
     data = args.working_directory or Path(paths.get("data", "/mnt/ms/RAW"))
     results = args.results or Path(paths.get("results", "~/tickytickerresults"))
@@ -903,7 +951,8 @@ def main() -> None:
     print(f"reading  {ROOT}")
     print(f"writing  {SAVE_ROOT}")
     print(f"idle     {SESSION['idle_timeout_minutes']:g} min "
-          f"(warning {SESSION['idle_warning_minutes']:g} min before)")
+          f"(warning {SESSION['idle_warning_minutes']:g} min before), "
+          f"{SESSION['max_sessions']} sessions at once")
     uvicorn.run(
         app,
         host=args.host or server.get("host", "0.0.0.0"),
