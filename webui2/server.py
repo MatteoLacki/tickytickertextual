@@ -15,6 +15,7 @@ import re
 import time
 import sqlite3
 import threading
+import tomllib
 import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -508,13 +509,36 @@ def api_dirs(path: str | None = None) -> dict:
                 directories.append({"path": str(entry), "name": entry.name})
     except OSError as error:
         raise HTTPException(400, str(error))
+    files = []
+    try:
+        files = sorted(e.name for e in target.iterdir() if e.is_file())[:40]
+    except OSError:
+        pass
     return {
         "path": str(target),
         "root": str(SAVE_ROOT),
         "parent": None if target == SAVE_ROOT else str(target.parent),
         "dirs": directories,
+        "files": files,
         "writable": os.access(target, os.W_OK),
     }
+
+
+@app.post("/api/mkdir")
+def api_mkdir(payload: dict) -> dict:
+    """Make a results folder from inside the app, under the results root."""
+    parent = save_path(payload["parent"])
+    name = (payload.get("name") or "").strip()
+    if not name or "/" in name or name in {".", ".."}:
+        raise HTTPException(400, "give the folder a plain name")
+    target = parent / name
+    try:
+        target.mkdir(parents=False, exist_ok=False)
+    except FileExistsError:
+        raise HTTPException(400, f"{name} already exists")
+    except OSError as error:
+        raise HTTPException(400, str(error))
+    return {"path": str(target)}
 
 
 @app.post("/api/session/end")
@@ -721,18 +745,45 @@ def api_export(job_id: str) -> Response:
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 
+def load_config(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    with path.open("rb") as handle:
+        return tomllib.load(handle)
+
+
 def main() -> None:
     global ROOT, SAVE_ROOT
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("working_directory", nargs="?", default="/mnt/ms/RAW", type=Path)
-    parser.add_argument("--save-root", default="/mnt/ms", type=Path,
-                        help="where results may be written")
-    parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", default=8600, type=int)
+    parser.add_argument("working_directory", nargs="?", type=Path,
+                        help="the .d store to browse (overrides paths.data)")
+    parser.add_argument("--config", type=Path, default=HERE / "config.toml")
+    parser.add_argument("--results", type=Path, help="overrides paths.results")
+    parser.add_argument("--host", help="overrides server.host")
+    parser.add_argument("--port", type=int, help="overrides server.port")
     args = parser.parse_args()
-    ROOT = args.working_directory.expanduser().resolve(strict=True)
-    SAVE_ROOT = args.save_root.expanduser().resolve(strict=True)
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+
+    config = load_config(args.config)
+    paths = config.get("paths", {})
+    server = config.get("server", {})
+
+    data = args.working_directory or Path(paths.get("data", "/mnt/ms/RAW"))
+    results = args.results or Path(paths.get("results", "~/tickytickerresults"))
+    ROOT = data.expanduser().resolve(strict=True)
+    SAVE_ROOT = results.expanduser().resolve()
+    # The results tree is ours to make; the data tree must already exist.
+    SAVE_ROOT.mkdir(parents=True, exist_ok=True)
+    if SAVE_ROOT == ROOT or SAVE_ROOT in ROOT.parents:
+        raise SystemExit(f"results directory {SAVE_ROOT} must not contain the data store {ROOT}")
+
+    print(f"reading  {ROOT}")
+    print(f"writing  {SAVE_ROOT}")
+    uvicorn.run(
+        app,
+        host=args.host or server.get("host", "0.0.0.0"),
+        port=args.port or int(server.get("port", 8600)),
+        log_level="warning",
+    )
 
 
 if __name__ == "__main__":

@@ -656,6 +656,7 @@ function closeSettings(save) {
 }
 
 document.addEventListener("keydown", async (event) => {
+  if (picker.open) { await pickerKey(event); return; }
   if (state.modal) {
     if (event.key === "Escape") closeSettings(false);
     if (event.key === "Enter") closeSettings(true);
@@ -783,38 +784,161 @@ $("idle-restart").onclick = () => window.location.reload();
 
 /* ------------------------------------------------- where results are saved */
 
+/* The save picker is the same three-pane, keyboard-driven browser as the main
+   window, restricted to the results tree - plus a way to make a folder. */
+
+const picker = {
+  open: false, cwd: null, root: null, dirs: [], files: [],
+  parentDirs: [], cursor: 0, writable: false, naming: false,
+};
+
 async function showSavePicker(path) {
   const listing = await api(`/api/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+  picker.open = true;
+  picker.cwd = listing.path;
+  picker.root = listing.root;
+  picker.dirs = listing.dirs;
+  picker.files = listing.files || [];
+  picker.writable = listing.writable;
+  picker.cursor = 0;
+  picker.parentDirs = [];
+  if (listing.parent) {
+    const up = await api(`/api/dirs?path=${encodeURIComponent(listing.parent)}`);
+    picker.parentDirs = up.dirs;
+  }
   $("save-modal").hidden = false;
-  $("save-path").textContent = listing.path;
-  $("save-note").textContent = listing.writable
-    ? "" : "this folder is not writable — pick another";
-  $("save-here").disabled = !listing.writable;
+  renderPicker();
+}
+
+function renderPicker() {
+  $("save-path").textContent = picker.cwd;
+  $("save-note").textContent = picker.writable
+    ? "" : "this folder is not writable — choose another";
+  $("save-keys").innerHTML =
+    `<span class="key">j/k ↑↓</span> move · <span class="key">l/→/Enter</span> open · `
+    + `<span class="key">h/←</span> up · <span class="key">n</span> new folder · `
+    + `<span class="key">s</span> save here · <span class="key">Esc</span> don't save`;
+
+  const parent = $("save-parent");
+  parent.innerHTML = "";
+  if (picker.cwd === picker.root) {
+    const note = document.createElement("div");
+    note.className = "note";
+    note.innerHTML = `results root<br><span class="root-path">${picker.root}</span>`;
+    parent.appendChild(note);
+  } else {
+    for (const entry of picker.parentDirs) {
+      const here = entry.path === picker.cwd;
+      const element = row(`folder ${here ? "cursor" : ""}`, [{ text: `${entry.name}/`, cls: "grow" }]);
+      element.onclick = () => showSavePicker(entry.path);
+      parent.appendChild(element);
+    }
+  }
 
   const list = $("save-dirs");
   list.innerHTML = "";
-  if (listing.parent) {
-    const up = row("folder", [{ text: "../", cls: "grow" }]);
-    up.onclick = () => showSavePicker(listing.parent);
-    list.appendChild(up);
-  }
-  for (const directory of listing.dirs) {
-    const element = row("folder", [{ text: `${directory.name}/`, cls: "grow" }]);
-    element.onclick = () => showSavePicker(directory.path);
+  picker.dirs.forEach((entry, index) => {
+    const element = row(`folder ${index === picker.cursor ? "cursor" : ""}`,
+                        [{ text: `${entry.name}/`, cls: "grow" }]);
+    element.onclick = () => { picker.cursor = index; renderPicker(); };
+    element.ondblclick = () => showSavePicker(entry.path);
     list.appendChild(element);
+  });
+  if (!picker.dirs.length) {
+    list.appendChild(row("dim", [{ text: "no sub-folders — n makes one", cls: "grow" }]));
   }
-  if (!listing.dirs.length) list.appendChild(row("dim", [{ text: "no sub-folders", cls: "grow" }]));
 
-  $("save-here").onclick = () => {
-    state.saveDir = listing.path;
-    $("save-modal").hidden = true;
-    setStatus(`results will be saved to ${listing.path}`);
-  };
-  $("save-skip").onclick = () => {
-    state.saveDir = null;
-    $("save-modal").hidden = true;
-    setStatus("results stay in the browser — use the export buttons");
-  };
+  const preview = $("save-preview");
+  preview.innerHTML = "";
+  const highlighted = picker.dirs[picker.cursor];
+  if (highlighted) {
+    preview.appendChild(row("dim", [{ text: `${highlighted.name}/`, cls: "grow" }]));
+    previewFolder(highlighted.path, preview);
+  } else {
+    for (const name of picker.files) preview.appendChild(row("", [{ text: name, cls: "grow" }]));
+    if (!picker.files.length) preview.appendChild(row("dim", [{ text: "empty", cls: "grow" }]));
+  }
+}
+
+async function previewFolder(path, into) {
+  const listing = await api(`/api/dirs?path=${encodeURIComponent(path)}`);
+  if (!picker.open) return;
+  into.innerHTML = "";
+  for (const entry of listing.dirs) into.appendChild(row("folder", [{ text: `${entry.name}/`, cls: "grow" }]));
+  for (const name of listing.files || []) into.appendChild(row("", [{ text: name, cls: "grow" }]));
+  if (!listing.dirs.length && !(listing.files || []).length) {
+    into.appendChild(row("dim", [{ text: "empty", cls: "grow" }]));
+  }
+}
+
+function closePicker(chosen) {
+  picker.open = false;
+  picker.naming = false;
+  $("new-folder").hidden = true;
+  $("save-modal").hidden = true;
+  state.saveDir = chosen;
+  setStatus(chosen ? `results will be saved to ${chosen}`
+                   : "results stay in the browser — use the export buttons");
+}
+
+function startNaming() {
+  picker.naming = true;
+  $("new-folder").hidden = false;
+  const input = $("new-folder-name");
+  input.value = "";
+  input.focus();
+}
+
+async function createFolder() {
+  const name = $("new-folder-name").value.trim();
+  if (!name) { picker.naming = false; $("new-folder").hidden = true; return; }
+  try {
+    const { path } = await api("/api/mkdir", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ parent: picker.cwd, name }),
+    });
+    picker.naming = false;
+    $("new-folder").hidden = true;
+    await showSavePicker(path);          // step into what was just made
+  } catch (error) {
+    $("save-note").textContent = String(error).replace(/^Error:\s*/, "");
+  }
+}
+
+async function pickerKey(event) {
+  const key = event.key;
+  if (picker.naming) {
+    if (key === "Enter") { event.preventDefault(); await createFolder(); }
+    if (key === "Escape") { picker.naming = false; $("new-folder").hidden = true; }
+    return;
+  }
+  const last = picker.dirs.length - 1;
+  if (key === "j" || key === "ArrowDown") picker.cursor = Math.min(last, picker.cursor + 1);
+  else if (key === "k" || key === "ArrowUp") picker.cursor = Math.max(0, picker.cursor - 1);
+  else if (key === "g") picker.cursor = 0;
+  else if (key === "G") picker.cursor = Math.max(0, last);
+  else if (key === "l" || key === "ArrowRight" || key === "Enter") {
+    const entry = picker.dirs[picker.cursor];
+    if (entry) { event.preventDefault(); await showSavePicker(entry.path); }
+    return;
+  }
+  else if (key === "h" || key === "ArrowLeft" || key === "Backspace") {
+    event.preventDefault();
+    if (picker.cwd !== picker.root) await showSavePicker(picker.cwd.replace(/\/[^/]+$/, "") || "/");
+    return;
+  }
+  else if (key === "n") { event.preventDefault(); startNaming(); return; }
+  else if (key === "s") {
+    event.preventDefault();
+    if (picker.writable) closePicker(picker.cwd);
+    else $("save-note").textContent = "this folder is not writable — choose another";
+    return;
+  }
+  else if (key === "Escape") { closePicker(null); return; }
+  else return;
+  event.preventDefault();
+  renderPicker();
 }
 
 (async () => {

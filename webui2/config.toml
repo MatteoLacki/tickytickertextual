@@ -1,0 +1,15 @@
+# Where the web UI reads from and where it writes to. These are deliberately
+# two different trees: the raw store is only ever read, results only ever go
+# to the results directory.
+#
+# Command-line flags override anything set here.
+
+[paths]
+# The .d datasets to browse. Never written to.
+data = "/mnt/ms/RAW"
+# Where saved results land, one timestamped folder per run. Created if missing.
+results = "~/tickytickerresults"
+
+[server]
+host = "0.0.0.0"
+port = 8600

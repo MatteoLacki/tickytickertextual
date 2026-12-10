@@ -286,13 +286,26 @@ body {
   padding: 0 4px;
 }
 .modal.wide { min-width: 520px; max-width: 80vw; }
-.modal-path { color: var(--cyan); margin-bottom: 4px; overflow-wrap: anywhere; }
-.dir-list {
-  height: 240px;
-  overflow: auto;
-  border: 1px solid var(--line);
-  background: var(--bg);
+.modal.picker { width: 86vw; max-width: 1100px; }
+.picker-panes {
+  display: grid;
+  grid-template-columns: 1fr 2fr 2fr;
+  gap: 4px;
+  height: 46vh;
+  min-height: 240px;
 }
+.picker-panes .pane { min-width: 0; }
+.new-folder { display: flex; align-items: center; gap: 8px; padding-top: 6px; }
+.new-folder input {
+  background: var(--panel-2);
+  border: 1px solid var(--blue);
+  color: var(--text);
+  font: inherit;
+  padding: 0 4px;
+  min-width: 18em;
+}
+#save-keys { margin-left: auto; }
+.modal-path { color: var(--cyan); margin-bottom: 4px; overflow-wrap: anywhere; }
 .modal-foot { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
 .action[disabled] { color: var(--dim); border-color: var(--line); cursor: default; }
 .idle-table { border-collapse: collapse; margin: 8px 0; font-variant-numeric: tabular-nums; }

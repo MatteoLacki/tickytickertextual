@@ -36,14 +36,24 @@
   </div>
 
   <div id="save-modal" hidden>
-    <div class="modal wide">
+    <div class="modal picker">
       <div class="modal-title">where should results be saved?</div>
       <div class="modal-path" id="save-path"></div>
-      <div class="dir-list" id="save-dirs"></div>
+      <div class="picker-panes">
+        <section class="pane"><div class="pane-title">parent</div>
+          <div class="pane-body" id="save-parent"></div></section>
+        <section class="pane focused"><div class="pane-title">folders</div>
+          <div class="pane-body" id="save-dirs"></div></section>
+        <section class="pane"><div class="pane-title">contents</div>
+          <div class="pane-body" id="save-preview"></div></section>
+      </div>
+      <div class="new-folder" id="new-folder" hidden>
+        <span>new folder:</span><input id="new-folder-name" autocomplete="off">
+        <span class="hint">Enter creates · Esc cancels</span>
+      </div>
       <div class="modal-foot">
-        <button class="action primary" id="save-here">save here</button>
-        <button class="action" id="save-skip">don't save — download only</button>
         <span class="hint" id="save-note"></span>
+        <span class="hint" id="save-keys"></span>
       </div>
     </div>
   </div>
