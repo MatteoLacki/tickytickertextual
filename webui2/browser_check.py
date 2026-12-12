@@ -26,7 +26,7 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     print(f"  {PASS if ok else FAIL}  {name}  {detail}", flush=True)
 
 
-def run(url: str, shots: Path) -> int:
+def run(url: str, shots: Path, with_fit: bool = False) -> int:
     shots.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as play:
         browser = play.chromium.launch()
@@ -260,6 +260,30 @@ def run(url: str, shots: Path) -> int:
             tab.screenshot(path=str(shots / "04-manual.png"), full_page=True)
             tab.close()
 
+        # --- the figure must keep its own shape at any window size ------------
+        if with_fit and has_datasets:
+            page.evaluate("state.settings.frame_stride = 150")
+            page.evaluate("startFit()")
+            page.wait_for_selector("#fit-pane:not([hidden])", timeout=300_000)
+            page.wait_for_function("document.querySelector('#fit-body img')?.naturalWidth > 0",
+                                   timeout=60_000)
+            page.wait_for_timeout(600)
+            worst = []
+            for width, height in ((2400, 1000), (1600, 900), (1280, 800), (1100, 1200)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_timeout(600)
+                shape = page.evaluate("""() => {
+                    const i = document.querySelector('#fit-body img');
+                    const r = i.getBoundingClientRect();
+                    return [r.width / r.height, i.naturalWidth / i.naturalHeight];
+                }""")
+                worst.append((abs(shape[0] / shape[1] - 1), f"{width}x{height}"))
+            error, where = max(worst)
+            check("the figure keeps its proportions at every window size",
+                  error < 0.10, f"worst {error * 100:.0f}% off at {where}")
+            page.set_viewport_size({"width": 1600, "height": 900})
+            page.wait_for_timeout(300)
+
         # Hand the seat back, or repeated runs fill the cap.
         page.evaluate("""() => navigator.sendBeacon('/api/session/end',
             new Blob([JSON.stringify({ session: state.session, jobs: [] })],
@@ -277,7 +301,10 @@ def run(url: str, shots: Path) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8600/")
+    parser.add_argument("--with-fit", action="store_true",
+                        help="also run a real fit and check the figure keeps its shape "
+                             "(slow: it reads a dataset)")
     parser.add_argument("--shots", type=Path,
                         default=Path("/tmp/claude-0/s/993874353253/scratchpad/shots"))
     args = parser.parse_args()
-    sys.exit(run(args.url, args.shots))
+    sys.exit(run(args.url, args.shots, args.with_fit))

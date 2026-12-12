@@ -243,7 +243,9 @@ body.resizing { cursor: inherit; user-select: none; }
   width: 100%;
   flex: 1 1 auto;
   min-height: 0;
-  object-fit: fill;          /* the window decides the aspect ratio */
+  /* The picture keeps its shape whatever the window does; the pane is
+     sized to match it, so there is normally nothing to letterbox. */
+  object-fit: contain;
   image-rendering: pixelated;
   border: 1px solid var(--line);
   display: block;
@@ -256,7 +258,10 @@ body.resizing { cursor: inherit; user-select: none; }
 .legend .c4 { color: #ffffff; }
 #chromatograms {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  /* A chromatogram is five times wider than it is tall, so a narrow column
+     makes an unreadable sliver of it. Few wide columns beat many thin ones:
+     the plots fill the row and only wrap when there is really room. */
+  grid-template-columns: repeat(auto-fit, minmax(560px, 1fr));
   gap: 6px;
   align-content: start;
   overflow: auto;

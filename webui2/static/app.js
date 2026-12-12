@@ -692,6 +692,11 @@ function renderFitPane() {
 }
 
 function renderFit(body) {
+  // Measured after the picture arrives: before that it has no natural size.
+  setTimeout(() => {
+    const image = document.querySelector("#fit-body img");
+    if (image) image.addEventListener("load", fitFigureToPane, { once: true });
+  }, 0);
   const { job, line, frames, runtime, axes } = state.fitInfo;
   body.innerHTML = `
     <div class="caption">separator  intercept ${line.intercept.toFixed(4)} ·
@@ -953,6 +958,51 @@ function initSplitters() {
     delete layout.lower;
     writeLayout(layout);
   });
+}
+
+/* A plot has a shape of its own - the charge separator is taller than it is
+   wide, the chromatograms much wider than tall - and squashing it to whatever
+   the pane happens to be makes it hard to read. So the pane follows the
+   picture: it takes the width that shows it at its own proportions within
+   the row, rather than the picture being stretched to fill the column. */
+function fitFigureToPane() {
+  const pane = $("fit-pane");
+  const image = document.querySelector("#fit-body img");
+  const figure = document.querySelector("#fit-body .figure");
+  if (pane.hidden || !image || !figure || !image.naturalWidth) return;
+
+  figure.style.maxHeight = "";          // measure the room, not last time's answer
+  const ratio = image.naturalWidth / image.naturalHeight;
+  const visible = [...document.querySelectorAll("#panes > .pane")].filter((p) => !p.hidden);
+  const widths = new Map(visible.map((p) => [p, p.getBoundingClientRect().width]));
+  const total = [...widths.values()].reduce((sum, w) => sum + w, 0);
+  const box = image.getBoundingClientRect();
+  if (!box.height || !total) return;
+
+  // Everything in the pane that is not the picture: axis labels, padding.
+  const furniture = widths.get(pane) - box.width;
+  const extra = figure.getBoundingClientRect().height - box.height;   // x axis, legend
+  let target = widths.get(pane);
+
+  if (!(readLayout().panes || {})["fit-pane"]) {     // unless they chose a width
+    const wanted = box.height * ratio + furniture;
+    target = Math.max(total * 0.15, Math.min(total * 0.45, wanted));
+    if (Math.abs(target - widths.get(pane)) >= 8) {
+      const rest = total - widths.get(pane);         // others keep their shares
+      const scale = rest > 0 ? (total - target) / rest : 1;
+      for (const [other, width] of widths) {
+        other.style.flex = other === pane ? `${target} 1 0` : `${width * scale} 1 0`;
+      }
+    } else {
+      target = widths.get(pane);
+    }
+  }
+
+  // Whatever width the pane ends up with - capped, or one they dragged - the
+  // picture gives up height rather than its shape. Fitting the row is what
+  // keeps it readable; a tall thin slice of it is not.
+  const allowed = (target - furniture) / ratio;
+  if (allowed < box.height) figure.style.maxHeight = `${Math.round(allowed + extra)}px`;
 }
 
 /* ------------------------------------------------------------- inactivity */
@@ -1294,6 +1344,11 @@ async function pickerKey(event) {
     renderSaveDir();
     initSplitters();
     applyLayout();
+    let resizing = null;
+    window.addEventListener("resize", () => {
+      clearTimeout(resizing);
+      resizing = setTimeout(fitFigureToPane, 120);
+    });
     await load(state.root);
     setStatus("ready");
     await showSavePicker();
