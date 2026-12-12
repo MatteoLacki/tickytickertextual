@@ -26,6 +26,9 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font
+from openpyxl.utils import get_column_letter
 from PIL import Image, ImageDraw, ImageFont
 from tickyticker import charge_regions
 
@@ -315,6 +318,7 @@ def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 760, height
     minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
     below = np.asarray(tic.tic_below_line_per_frame, dtype=float)
     above = np.asarray(tic.tic_above_line_per_frame, dtype=float)
+    raw = np.asarray(tic.raw_tic_per_frame, dtype=float)
     if minutes.size == 0:
         return '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
 
@@ -322,7 +326,7 @@ def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 760, height
     plot_width = width - pad_left - pad_right
     plot_height = height - pad_top - pad_bottom
     x_max = float(minutes.max()) or 1.0
-    y_max = float(max(below.max(initial=0.0), above.max(initial=0.0))) or 1.0
+    y_max = float(max(raw.max(initial=0.0), below.max(initial=0.0), above.max(initial=0.0))) or 1.0
 
     def to_points(values: np.ndarray) -> str:
         xs = pad_left + minutes / x_max * plot_width
@@ -346,11 +350,14 @@ def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 760, height
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
         f'width="100%" preserveAspectRatio="xMidYMid meet">'
         f'{"".join(ticks)}'
+        f'<polyline fill="none" stroke="#8b949e" stroke-width="1" points="{to_points(raw)}"/>'
         f'<polyline fill="none" stroke="#58a6ff" stroke-width="1" points="{to_points(below)}"/>'
         f'<polyline fill="none" stroke="#ffb86c" stroke-width="1" points="{to_points(above)}"/>'
-        f'<text x="{width - pad_right}" y="{pad_top + 8}" fill="#58a6ff" font-size="9" '
+        f'<text x="{width - pad_right}" y="{pad_top + 8}" fill="#8b949e" font-size="9" '
+        f'text-anchor="end" font-family="monospace">raw TIC</text>'
+        f'<text x="{width - pad_right}" y="{pad_top + 19}" fill="#58a6ff" font-size="9" '
         f'text-anchor="end" font-family="monospace">below line (QQ)</text>'
-        f'<text x="{width - pad_right}" y="{pad_top + 19}" fill="#ffb86c" font-size="9" '
+        f'<text x="{width - pad_right}" y="{pad_top + 30}" fill="#ffb86c" font-size="9" '
         f'text-anchor="end" font-family="monospace">above line (Q)</text>'
         f"</svg>"
     )
@@ -375,6 +382,7 @@ def combined_chromatogram_svg(
     ) or 1.0
     y_max = max(
         max(
+            float(np.asarray(t.raw_tic_per_frame, dtype=float).max(initial=0.0)),
             float(np.asarray(t.tic_below_line_per_frame, dtype=float).max(initial=0.0)),
             float(np.asarray(t.tic_above_line_per_frame, dtype=float).max(initial=0.0)),
         )
@@ -399,8 +407,9 @@ def combined_chromatogram_svg(
         minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
         xs = pad_left + minutes / x_max * plot_width
         for values, dash in (
+            (np.asarray(tic.raw_tic_per_frame, dtype=float), ' stroke-dasharray="1 3"'),
             (np.asarray(tic.tic_below_line_per_frame, dtype=float), ""),
-            (np.asarray(tic.tic_above_line_per_frame, dtype=float), ' stroke-dasharray="3 2"'),
+            (np.asarray(tic.tic_above_line_per_frame, dtype=float), ' stroke-dasharray="4 2"'),
         ):
             ys = pad_top + plot_height - values / y_max * plot_height
             points = " ".join(f"{x:.1f},{y:.1f}" for x, y in zip(xs, ys))
@@ -439,13 +448,42 @@ def _font(size: int):
     return ImageFont.load_default()
 
 
+def _dashed(draw: "ImageDraw.ImageDraw", points: list[tuple[float, float]],
+            colour: str, width: int, pattern: tuple[int, int] | None) -> None:
+    """Pillow draws solid lines only, and the combined plot needs the three
+    roles told apart when colour already means which dataset."""
+    if pattern is None:
+        draw.line(points, fill=colour, width=width)
+        return
+    on, off = pattern
+    carried, drawing = 0.0, True
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        length = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+        if length == 0:
+            continue
+        position = 0.0
+        while position < length:
+            span = (on if drawing else off) - carried
+            step = min(span, length - position)
+            if drawing:
+                start = (x1 + (x2 - x1) * position / length, y1 + (y2 - y1) * position / length)
+                end_at = position + step
+                end = (x1 + (x2 - x1) * end_at / length, y1 + (y2 - y1) * end_at / length)
+                draw.line([start, end], fill=colour, width=width)
+            position += step
+            carried += step
+            if carried >= (on if drawing else off):
+                drawing, carried = not drawing, 0.0
+
+
 def _plot_png(
-    series: list[tuple[str, np.ndarray, np.ndarray, str]],
+    series: list[tuple],
     x_max: float,
     y_max: float,
     width: int,
     height: int,
     scale: int = 2,
+    caption: str = "retention time (min)",
 ) -> bytes:
     """Draw the same chart the SVG shows, straight into pixels.
 
@@ -469,15 +507,17 @@ def _plot_png(
         draw.text((x, h - 20 * scale), f"{x_max * fraction:.1f}",
                   fill="#6e7681", font=font, anchor=anchor)
 
-    for index, (label, minutes, values, colour) in enumerate(series):
+    for index, entry in enumerate(series):
+        label, minutes, values, colour = entry[:4]
+        pattern = entry[4] if len(entry) > 4 else None
         xs = pad_left + minutes / (x_max or 1.0) * plot_w
         ys = pad_top + plot_h - values / (y_max or 1.0) * plot_h
-        draw.line(list(zip(xs.tolist(), ys.tolist())), fill=colour, width=scale)
+        _dashed(draw, list(zip(xs.tolist(), ys.tolist())), colour, scale,
+                None if pattern is None else (pattern[0] * scale, pattern[1] * scale))
         draw.text((w - pad_right, pad_top + index * 12 * scale), label,
                   fill=colour, font=font, anchor="rt")
 
-    draw.text((pad_left, h - 2 * scale), "retention time (min)",
-              fill="#6e7681", font=font, anchor="lb")
+    draw.text((pad_left, h - 2 * scale), caption, fill="#6e7681", font=font, anchor="lb")
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
@@ -487,12 +527,14 @@ def chromatogram_png(tic: charge_regions.LineTicResult) -> bytes:
     minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
     below = np.asarray(tic.tic_below_line_per_frame, dtype=float)
     above = np.asarray(tic.tic_above_line_per_frame, dtype=float)
+    raw = np.asarray(tic.raw_tic_per_frame, dtype=float)
     return _plot_png(
-        [("below line (QQ)", minutes, below, "#58a6ff"),
+        [("raw TIC", minutes, raw, "#8b949e"),
+         ("below line (QQ)", minutes, below, "#58a6ff"),
          ("above line (Q)", minutes, above, "#ffb86c")],
         float(minutes.max(initial=0.0)),
-        float(max(below.max(initial=0.0), above.max(initial=0.0))),
-        760, 150,
+        float(max(raw.max(initial=0.0), below.max(initial=0.0), above.max(initial=0.0))),
+        760, 170,
     )
 
 
@@ -505,11 +547,18 @@ def combined_chromatogram_png(
         minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
         below = np.asarray(tic.tic_below_line_per_frame, dtype=float)
         above = np.asarray(tic.tic_above_line_per_frame, dtype=float)
+        raw = np.asarray(tic.raw_tic_per_frame, dtype=float)
         x_max = max(x_max, float(minutes.max(initial=0.0)))
-        y_max = max(y_max, float(below.max(initial=0.0)), float(above.max(initial=0.0)))
-        drawn.append((name, minutes, below, colour))
-        drawn.append(("", minutes, above, colour))
-    return _plot_png(drawn, x_max, y_max, 1100, 320)
+        y_max = max(y_max, float(raw.max(initial=0.0)),
+                    float(below.max(initial=0.0)), float(above.max(initial=0.0)))
+        drawn.append((name, minutes, raw, colour, (1, 3)))      # dotted: raw
+        drawn.append(("", minutes, below, colour, None))        # solid: below
+        drawn.append(("", minutes, above, colour, (4, 2)))      # dashed: above
+    return _plot_png(
+        drawn, x_max, y_max, 1100, 340,
+        caption="retention time (min) · dotted = raw TIC · solid = below line (QQ) · "
+                "dashed = above line (Q)",
+    )
 
 
 def write_outputs(job: Job, fit_job: Job | None, directory: Path) -> list[str]:
@@ -528,7 +577,9 @@ def write_outputs(job: Job, fit_job: Job | None, directory: Path) -> list[str]:
         written.append(str(path))
 
     put("selected.tsv", table_tsv(job))
+    put("selected.xlsx", table_xlsx(job))
     put("raw-tics.tsv", raw_tsv(job))
+    put("raw-tics.xlsx", raw_xlsx(job))
     if fit_job is not None and fit_job.fit is not None:
         put("charge-separator.png", charge_map_png(fit_job.fit))
 
@@ -868,6 +919,92 @@ def raw_tsv(job: Job) -> str:
                 f"{float(seconds):.3f}", str(int(below)), str(int(above)), str(int(raw)),
             ]))
     return "\n".join(lines) + "\n"
+
+
+def _workbook(sheet_name: str, header: list[str], rows: list[list], formats: dict[int, str]) -> bytes:
+    """A plain data sheet: no formulas, so nothing to recalculate."""
+    book = Workbook()
+    sheet = book.active
+    sheet.title = sheet_name
+    sheet.append(header)
+    for index, text in enumerate(header, start=1):
+        cell = sheet.cell(row=1, column=index)
+        cell.font = Font(name="Arial", bold=True)
+        cell.alignment = Alignment(horizontal="left")
+    for row in rows:
+        sheet.append(row)
+    for row in sheet.iter_rows(min_row=2):
+        for cell in row:
+            cell.font = Font(name="Arial")
+    for column, number_format in formats.items():
+        for cell in sheet[get_column_letter(column)][1:]:
+            cell.number_format = number_format
+    for index, text in enumerate(header, start=1):
+        widest = max([len(str(text))] + [len(str(r[index - 1])) for r in rows] or [0])
+        sheet.column_dimensions[get_column_letter(index)].width = min(48, widest + 3)
+    sheet.freeze_panes = "A2"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def table_xlsx(job: Job) -> bytes:
+    header = ["dataset", "description", "gradient", "volume",
+              "QQ", "QQ / QQ-HeLa", "Q", "Q / Q-HeLa"]
+    rows = []
+    for row in tic_rows(job):
+        rows.append([
+            row["name"], row["description"], row["gradient"], row["volume"],
+            row.get("qq"), row.get("qq_rel"), row.get("q"), row.get("q_rel"),
+        ])
+    # Ratios are stored as fractions and shown as percentages, so they stay
+    # usable in a formula rather than being text.
+    return _workbook("selected", header, rows,
+                     {5: "#,##0", 6: "0.00%", 7: "#,##0", 8: "0.00%"})
+
+
+def raw_xlsx(job: Job) -> bytes:
+    header = ["dataset", "description", "frame_id", "retention_time_s",
+              "tic_below_line", "tic_above_line", "raw_tic"]
+    rows = []
+    for path in job.order:
+        result = job.tics.get(path)
+        if not isinstance(result, charge_regions.LineTicResult):
+            continue
+        meta = dataset_metadata(Path(path))
+        for frame, seconds, below, above, raw in zip(
+            result.frame_ids, result.retention_times_seconds,
+            result.tic_below_line_per_frame, result.tic_above_line_per_frame,
+            result.raw_tic_per_frame,
+        ):
+            rows.append([meta["name"], meta["description"] or "", int(frame),
+                         round(float(seconds), 3), int(below), int(above), int(raw)])
+    return _workbook("raw tics", header, rows,
+                     {4: "0.000", 5: "#,##0", 6: "#,##0", 7: "#,##0"})
+
+
+@app.get("/api/export/{job_id}.xlsx")
+def api_export_xlsx(job_id: str) -> Response:
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
+    return Response(
+        table_xlsx(job),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="selected.xlsx"'},
+    )
+
+
+@app.get("/api/export/{job_id}/raw.xlsx")
+def api_export_raw_xlsx(job_id: str) -> Response:
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
+    return Response(
+        raw_xlsx(job),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="raw-tics.xlsx"'},
+    )
 
 
 @app.get("/api/export/{job_id}/raw.tsv", response_class=PlainTextResponse)

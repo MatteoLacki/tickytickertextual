@@ -4,6 +4,7 @@
 fastapi
 uvicorn
 pillow
+openpyxl      # the .xlsx exports
 
 # The analysis itself, installed from the sibling checkout:
 #   pip install -r webui2/requirements.txt ../tickyticker

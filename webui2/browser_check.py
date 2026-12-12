@@ -135,6 +135,13 @@ def run(url: str, shots: Path) -> int:
             }""")
             check("no column overlaps the next", not overlap, str(overlap[:3]))
 
+        # --- the export buttons must hand back a workbook ---------------------
+        # They are only on screen once a batch has run, so look at what they do.
+        targets = page.evaluate("[exportTable.toString(), exportRaw.toString()]")
+        check("the export controls fetch .xlsx",
+              all(".xlsx" in t and ".tsv" not in t for t in targets),
+              " · ".join(t.split("`")[1] for t in targets if "`" in t))
+
         # --- the dividers must actually move, and be remembered ---------------
         panes_box = page.locator("#panes").bounding_box()
         lower_before = page.locator("#lower").bounding_box()["height"]

@@ -81,8 +81,8 @@ function actions() {
       { key: "c",
         label: state.combined ? "separate chromatograms" : "one shared scale",
         run: toggleCombined },
-      { key: "e", label: "export table .tsv", run: exportTsv },
-      { key: "r", label: "export raw .tsv", run: exportRaw },
+      { key: "e", label: "export table .xlsx", run: exportTable },
+      { key: "r", label: "export raw .xlsx", run: exportRaw },
     );
   return list;
 }
@@ -619,14 +619,16 @@ async function acceptFit() {
   keyHints();
 }
 
-function exportTsv() {
+/* Excel is what people here open these in; the .tsv of each is still served
+   and still written beside the results. */
+function exportTable() {
   if (!state.ticJob) return;
-  window.location = `/api/export/${state.ticJob}.tsv`;
+  window.location = `/api/export/${state.ticJob}.xlsx`;
 }
 
 function exportRaw() {
   if (!state.ticJob) return;
-  window.location = `/api/export/${state.ticJob}/raw.tsv`;
+  window.location = `/api/export/${state.ticJob}/raw.xlsx`;
 }
 
 function toggleCombined() {

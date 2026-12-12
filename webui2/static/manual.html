@@ -236,10 +236,13 @@
     <h2 id="pictures"><span class="no">07</span> The pictures</h2>
     <p>The charge separator sits in the top row beside the file panes, so it stays in view while you work. The
     chromatograms are a tab on the bottom panel, next to the worklist; finishing a batch switches you to them.</p>
+    <p>Every chromatogram carries three traces: the <b>raw TIC</b> as measured, and the two parts the separating
+    line cuts it into — <b>below the line (QQ)</b> and <b>above it (Q)</b>. The two parts sum to the raw trace, so
+    you can see at a glance how much of the signal the split accounts for at any point in the gradient.</p>
     <figure>
       <img src="/static/manual/chromatograms-shared-scale.png" alt="Two datasets drawn on one set of axes with a common y scale">
       <figcaption>The shared-scale view: every dataset on one set of axes with a common y maximum, so the traces are
-      directly comparable. Colour per run, below-line solid, above-line dashed.</figcaption>
+      directly comparable. Colour per run; the raw TIC is dotted, below-line solid, above-line dashed.</figcaption>
     </figure>
     <p>The tab bar toggles between <span class="btn">one per dataset</span> and <span class="btn">one shared
     scale</span>. Retention time runs along the bottom in minutes.</p>
@@ -247,14 +250,14 @@
     <h2 id="files"><span class="no">08</span> Files you get</h2>
     <p>Two export buttons work whether or not you chose a folder:</p>
     <div class="wrap"><table>
-      <tr><td><span class="btn">e export table .tsv</span></td><td>one row per dataset: the numbers in the worklist</td></tr>
-      <tr><td><span class="btn">r export raw .tsv</span></td><td>one row per frame: retention time with below/above/raw TIC</td></tr>
+      <tr><td><span class="btn">e export table .xlsx</span></td><td>one row per dataset: the numbers in the worklist, as an Excel sheet</td></tr>
+      <tr><td><span class="btn">r export raw .xlsx</span></td><td>one row per frame: retention time with the raw TIC and its two parts</td></tr>
     </table></div>
     <p>If you chose a folder, finishing the TICs also writes a timestamped directory there containing both tables, the
     charge-separator PNG, a chromatogram per dataset as SVG <em>and</em> PNG, and the shared-scale pair:</p>
     <div class="cmd">tickyticker-20261210-071522/
-  selected.tsv                      <span class="ghost">the worklist table</span>
-  raw-tics.tsv                      <span class="ghost">per-frame numbers</span>
+  selected.xlsx  selected.tsv       <span class="ghost">the worklist table, both ways</span>
+  raw-tics.xlsx  raw-tics.tsv       <span class="ghost">per-frame numbers, both ways</span>
   charge-separator.png
   chromatogram-&lt;dataset&gt;.svg        <span class="ghost">and .png</span>
   chromatograms-shared-scale.svg    <span class="ghost">and .png</span></div>
