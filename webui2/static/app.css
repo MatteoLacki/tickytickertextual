@@ -38,6 +38,12 @@ body {
   gap: 1.5em;
   position: relative;
   flex: 0 0 auto;
+  /* A narrow window drops the least useful parts (see the rules at the end
+     of this file) rather than wrapping into a bar only 22px tall. */
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 0 8px;
 }
 #titlebar .title { font-weight: bold; }
 #titlebar .subtitle { color: var(--dim); }
@@ -50,6 +56,7 @@ body {
 }
 #titlebar .deploy:empty { display: none; }
 #titlebar .clock { position: absolute; right: 8px; color: var(--dim); }
+#titlebar > span { flex: 0 0 auto; }
 #titlebar .sessions { color: var(--dim); }
 #titlebar .sessions.full { color: var(--amber); }
 #titlebar .savedir {
@@ -296,6 +303,7 @@ a.action { text-decoration: none; display: inline-flex; align-items: center; }
 
 #statusbar {
   min-height: 24px;
+  white-space: nowrap;
   line-height: 22px;
   background: var(--panel-2);
   color: var(--dim);
@@ -305,7 +313,8 @@ a.action { text-decoration: none; display: inline-flex; align-items: center; }
   gap: 2em;
   flex: 0 0 auto;
 }
-#statusbar #keys { display: flex; gap: 4px; align-items: center; overflow-x: auto; }
+#statusbar #status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#statusbar #keys { display: flex; gap: 4px; align-items: center; flex: 0 0 auto; }
 /* The navigation keys are buttons too, just quieter ones. */
 .action.nav {
   padding: 0 6px;
@@ -374,3 +383,23 @@ a.action { text-decoration: none; display: inline-flex; align-items: center; }
 .hint { color: var(--dim); }
 .error { color: var(--red); }
 .busy { color: var(--amber); }
+
+
+/* --------------------------------------------------------- smaller windows
+   The app is read across a range of screens, and the same browser gets
+   dragged between them. Pane sizes are proportions, so they follow by
+   themselves; the bars need telling what to give up first. The clock is
+   last to go, since the countdown beside it is what people check. */
+@media (max-width: 1400px) {
+  #titlebar { gap: 1em; }
+  #titlebar .subtitle { display: none; }          /* read-only · on-demand */
+}
+@media (max-width: 1100px) {
+  #titlebar .deploy { display: none; }            /* which machine this is */
+  #titlebar .savedir { max-width: 28vw; }
+  #statusbar #status { display: none; }           /* the hint, not the keys */
+}
+@media (max-width: 820px) {
+  #titlebar .sessions { display: none; }
+  #titlebar .savedir { display: none; }           /* still in the save dialog */
+}

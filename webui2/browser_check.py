@@ -192,6 +192,35 @@ def run(url: str, shots: Path) -> int:
               page.locator("#parent-pane").bounding_box()["width"] < widened - 50,
               f"{round(page.locator('#parent-pane').bounding_box()['width'])} px")
 
+        # --- a window moved to another screen, or just resized ----------------
+        def shares():
+            widths = [page.locator(f"#{name}-pane").bounding_box()["width"]
+                      for name in ("parent", "current", "preview")]
+            return [round(w / sum(widths) * 100) for w in widths]
+
+        page.set_viewport_size({"width": 2400, "height": 1100})
+        page.wait_for_timeout(400)
+        wide = shares()
+        page.set_viewport_size({"width": 1100, "height": 800})
+        page.wait_for_timeout(400)
+        narrow = shares()
+        spill = (sum(page.locator(f"#{n}-pane").bounding_box()["width"]
+                     for n in ("parent", "current", "preview")) - 1100)
+        check("the panes keep their shares on another screen size",
+              wide == narrow and spill < 0, f"{wide} at 2400px -> {narrow} at 1100px")
+        check("and do not spill off the narrower one", spill < 0, f"{round(spill)} px")
+
+        # One line each, or the 22px bar clips its own text.
+        for width in (1400, 1100, 900, 760):
+            page.set_viewport_size({"width": width, "height": 700})
+            page.wait_for_timeout(250)
+            bars = (page.locator("#titlebar").bounding_box()["height"],
+                    page.locator("#statusbar").bounding_box()["height"])
+            check(f"bars stay on one line at {width}px", bars[0] <= 26 and bars[1] <= 30,
+                  f"title {round(bars[0])}px · status {round(bars[1])}px")
+        page.set_viewport_size({"width": 1600, "height": 900})
+        page.wait_for_timeout(300)
+
         # --- where does "new folder" put the folder? --------------------------
         page.evaluate("showSavePicker()")
         page.wait_for_selector("#save-modal:not([hidden])", timeout=5_000)
@@ -230,6 +259,12 @@ def run(url: str, shots: Path) -> int:
                   bool(figures) and all(f["w"] > 0 for f in figures), str(figures))
             tab.screenshot(path=str(shots / "04-manual.png"), full_page=True)
             tab.close()
+
+        # Hand the seat back, or repeated runs fill the cap.
+        page.evaluate("""() => navigator.sendBeacon('/api/session/end',
+            new Blob([JSON.stringify({ session: state.session, jobs: [] })],
+                     { type: 'application/json' }))""")
+        page.wait_for_timeout(300)
 
         check("no javascript errors", not problems, "; ".join(problems[:3]))
         browser.close()

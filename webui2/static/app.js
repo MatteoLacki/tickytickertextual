@@ -849,29 +849,34 @@ function writeLayout(layout) {
 
 function applyLayout() {
   const layout = readLayout();
-  if (layout.lower) $("lower").style.flex = `0 0 ${layout.lower}px`;
-  for (const [id, width] of Object.entries(layout.panes || {})) {
+  if (layout.lower) setLowerHeight(layout.lower);
+  for (const [id, weight] of Object.entries(layout.panes || {})) {
     const pane = document.getElementById(id);
-    if (pane) pane.style.flex = `0 0 ${width}px`;
+    if (pane) pane.style.flex = `${weight} 1 0`;
   }
 }
 
-/* Freeze the current widths so a drag moves space between two neighbours
-   instead of every pane springing back to its proportion. */
-function freezePanes() {
+/* Sizes are kept as proportions, never pixels: a window moved to another
+   screen, or just resized, then keeps the same shares of whatever room it
+   now has instead of overflowing or leaving a gap. The browser does the
+   rescaling - grow weights for the columns, vh for the row - so there is
+   nothing to recompute when the window changes. */
+function setLowerHeight(fraction) {
+  const lower = $("lower");
+  lower.style.flex = `0 0 ${Math.max(8, Math.min(70, fraction))}vh`;
+  lower.style.maxHeight = "none";
+  lower.style.minHeight = "0";
+}
+
+function paneWeights() {
   const panes = [...document.querySelectorAll("#panes > .pane")].filter((p) => !p.hidden);
-  for (const pane of panes) pane.style.flex = `0 0 ${pane.getBoundingClientRect().width}px`;
-  return panes;
+  return new Map(panes.map((p) => [p, p.getBoundingClientRect().width]));
 }
 
 function storePanes() {
   const layout = readLayout();
   layout.panes = {};
-  for (const pane of document.querySelectorAll("#panes > .pane")) {
-    if (!pane.hidden && pane.style.flex) {
-      layout.panes[pane.id] = Math.round(pane.getBoundingClientRect().width);
-    }
-  }
+  for (const [pane, width] of paneWeights()) layout.panes[pane.id] = Math.round(width);
   writeLayout(layout);
 }
 
@@ -883,7 +888,7 @@ function initSplitters() {
         .find((p) => !p.hidden && p.compareDocumentPosition(handle) & Node.DOCUMENT_POSITION_PRECEDING);
       if (!before || !after) return;
       event.preventDefault();
-      freezePanes();
+      for (const [pane, width] of paneWeights()) pane.style.flex = `${width} 1 0`;
       const startX = event.clientX;
       const startBefore = before.getBoundingClientRect().width;
       const startAfter = after.getBoundingClientRect().width;
@@ -892,8 +897,9 @@ function initSplitters() {
 
       const move = (e) => {
         const delta = Math.max(-startBefore + 80, Math.min(startAfter - 80, e.clientX - startX));
-        before.style.flex = `0 0 ${startBefore + delta}px`;
-        after.style.flex = `0 0 ${startAfter - delta}px`;
+        // Total weight is unchanged, so the panes track the pointer exactly.
+        before.style.flex = `${startBefore + delta} 1 0`;
+        after.style.flex = `${startAfter - delta} 1 0`;
       };
       const stop = () => {
         document.removeEventListener("mousemove", move);
@@ -924,8 +930,7 @@ function initSplitters() {
 
     const move = (e) => {
       const height = Math.max(60, Math.min(window.innerHeight - 220, startHeight - (e.clientY - startY)));
-      lower.style.flex = `0 0 ${height}px`;
-      lower.style.maxHeight = "none";
+      setLowerHeight(height / window.innerHeight * 100);
     };
     const stop = () => {
       document.removeEventListener("mousemove", move);
@@ -933,7 +938,7 @@ function initSplitters() {
       row.classList.remove("dragging");
       document.body.classList.remove("resizing");
       const layout = readLayout();
-      layout.lower = Math.round(lower.getBoundingClientRect().height);
+      layout.lower = lower.getBoundingClientRect().height / window.innerHeight * 100;
       writeLayout(layout);
     };
     document.addEventListener("mousemove", move);
@@ -943,6 +948,7 @@ function initSplitters() {
     const lower = $("lower");
     lower.style.flex = "";
     lower.style.maxHeight = "";
+    lower.style.minHeight = "";
     const layout = readLayout();
     delete layout.lower;
     writeLayout(layout);
