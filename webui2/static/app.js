@@ -26,7 +26,7 @@ const state = {
   view: "selected",       // which tab the bottom panel is showing
   fitInfo: null,
   saveDir: null,          // where the user said to write, the parent of each run
-  savedInto: null,        // the timestamped folder the last run actually created
+  savedFile: null,        // the file the last run actually wrote
   lastActivity: Date.now(),
   expired: false,
   session: null,
@@ -610,8 +610,8 @@ async function acceptFit() {
   if (done.saved && done.saved.length) {
     // The server makes a timestamped folder inside the chosen one; report
     // that, not the parent the user picked.
-    state.savedInto = done.saved[0].replace(/\/[^/]+$/, "");
-    setStatus(`done · saved ${done.saved.length} files to ${state.savedInto}`);
+    state.savedFile = done.saved[0];
+    setStatus(`done · saved to ${state.savedFile}`);
   } else {
     setStatus("done");
   }
@@ -1038,8 +1038,8 @@ async function expireSession() {
           + `<td>${r.q.toLocaleString()}</td>`
           + `<td>${r.q_rel === null ? "—" : (r.q_rel * 100).toFixed(2) + "%"}</td></tr>`).join("")
       + `</table>`
-      + (state.savedInto
-          ? `<div class="hint">Files were written to <span class="path">${state.savedInto}</span></div>`
+      + (state.savedFile
+          ? `<div class="hint">Written to <span class="path">${state.savedFile}</span></div>`
           : state.saveDir
             ? `<div class="hint">Nothing was written yet; results were set to go to ${state.saveDir}</div>`
             : "")
@@ -1233,7 +1233,7 @@ function closePicker(chosen) {
   $("new-folder").hidden = true;
   $("save-modal").hidden = true;
   state.saveDir = chosen;
-  state.savedInto = null;
+  state.savedFile = null;
   renderSaveDir();
   setStatus(chosen ? `results will be saved to ${chosen}`
                    : "results stay in the browser — use the export buttons");

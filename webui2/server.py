@@ -262,7 +262,7 @@ def run_tic_job(
         if directory is not None:
             try:
                 job.saved = write_outputs(job, fit_job, directory)
-                job.message = f"saved to {Path(job.saved[0]).parent}"
+                job.message = f"saved to {job.saved[0]}"
             except OSError as error:
                 job.message = f"could not save: {error}"
             else:
@@ -597,26 +597,14 @@ def combined_chromatogram_png(
 
 
 def write_outputs(job: Job, fit_job: Job | None, directory: Path) -> list[str]:
-    """Put the same files the browser can download next to the user's data."""
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    target = directory / f"tickyticker-{stamp}"
-    target.mkdir(parents=True, exist_ok=True)
-    written: list[str] = []
-
-    def put(name: str, payload: str | bytes) -> None:
-        path = target / name
-        if isinstance(payload, bytes):
-            path.write_bytes(payload)
-        else:
-            path.write_text(payload, encoding="utf-8")
-        written.append(str(path))
-
-    # One file. It carries the table, the separator and its grid, the
-    # chromatograms as charts, and every frame they are drawn from, so a
-    # folder of pictures and text copies beside it would only repeat itself.
-    put("analysis.xlsx", table_xlsx(job))
-
-    return written
+    """Write the run into the folder the user chose. One run is one file, so
+    it goes straight in: a directory holding a single file is a level to click
+    through, and the timestamp distinguishes runs better in a filename than in
+    a folder name above an always-identical one."""
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"tickyticker-{time.strftime('%Y%m%d-%H%M%S')}.xlsx"
+    target.write_bytes(table_xlsx(job))
+    return [str(target)]
 
 
 def asset_version() -> str:
