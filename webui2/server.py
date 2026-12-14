@@ -906,29 +906,6 @@ def api_combined_chromatogram(job_id: str) -> Response:
     return Response(combined_chromatogram_svg(series), media_type="image/svg+xml")
 
 
-def raw_tsv(job: Job) -> str:
-    """Per-frame numbers behind the chromatograms, not just the totals."""
-    lines = ["\t".join(
-        ["dataset", "description", "frame_id", "retention_time_s",
-         "tic_below_line", "tic_above_line", "raw_tic"]
-    )]
-    for path in job.order:
-        result = job.tics.get(path)
-        if not isinstance(result, charge_regions.LineTicResult):
-            continue
-        meta = dataset_metadata(Path(path))
-        for frame, seconds, below, above, raw in zip(
-            result.frame_ids, result.retention_times_seconds,
-            result.tic_below_line_per_frame, result.tic_above_line_per_frame,
-            result.raw_tic_per_frame,
-        ):
-            lines.append("\t".join([
-                meta["name"], meta["description"] or "", str(int(frame)),
-                f"{float(seconds):.3f}", str(int(below)), str(int(above)), str(int(raw)),
-            ]))
-    return "\n".join(lines) + "\n"
-
-
 def _fill(sheet, header: list[str], rows: list[list], formats: dict[int, str]) -> None:
     """A plain data sheet: no formulas, so nothing to recalculate."""
     sheet.append(header)
@@ -1112,26 +1089,6 @@ def table_xlsx(job: Job) -> bytes:
     return buffer.getvalue()
 
 
-def raw_xlsx(job: Job) -> bytes:
-    header = ["dataset", "description", "frame_id", "retention_time_s",
-              "tic_below_line", "tic_above_line", "raw_tic"]
-    rows = []
-    for path in job.order:
-        result = job.tics.get(path)
-        if not isinstance(result, charge_regions.LineTicResult):
-            continue
-        meta = dataset_metadata(Path(path))
-        for frame, seconds, below, above, raw in zip(
-            result.frame_ids, result.retention_times_seconds,
-            result.tic_below_line_per_frame, result.tic_above_line_per_frame,
-            result.raw_tic_per_frame,
-        ):
-            rows.append([meta["name"], meta["description"] or "", int(frame),
-                         round(float(seconds), 3), int(below), int(above), int(raw)])
-    return _workbook("raw tics", header, rows,
-                     {4: "0.000", 5: "#,##0", 6: "#,##0", 7: "#,##0"})
-
-
 @app.get("/api/export/{job_id}.xlsx")
 def api_export_xlsx(job_id: str) -> Response:
     job = JOBS.get(job_id)
@@ -1141,60 +1098,6 @@ def api_export_xlsx(job_id: str) -> Response:
         table_xlsx(job),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="analysis.xlsx"'},
-    )
-
-
-@app.get("/api/export/{job_id}/raw.xlsx")
-def api_export_raw_xlsx(job_id: str) -> Response:
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "no such job")
-    return Response(
-        raw_xlsx(job),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="raw-tics.xlsx"'},
-    )
-
-
-@app.get("/api/export/{job_id}/raw.tsv", response_class=PlainTextResponse)
-def api_export_raw(job_id: str) -> Response:
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "no such job")
-    return Response(
-        raw_tsv(job),
-        media_type="text/tab-separated-values",
-        headers={"Content-Disposition": 'attachment; filename="raw-tics.tsv"'},
-    )
-
-
-def table_tsv(job: Job) -> str:
-    header = ["dataset", "description", "gradient", "volume", "QQ", "QQ/QQ-HeLa", "Q", "Q/Q-HeLa"]
-    lines = ["\t".join(header)]
-    for row in tic_rows(job):
-        lines.append(
-            "\t".join(
-                [
-                    row["name"], row["description"], row["gradient"], row["volume"],
-                    str(row.get("qq", "")),
-                    f"{row['qq_rel']:.4f}" if row.get("qq_rel") is not None else "",
-                    str(row.get("q", "")),
-                    f"{row['q_rel']:.4f}" if row.get("q_rel") is not None else "",
-                ]
-            )
-        )
-    return "\n".join(lines) + "\n"
-
-
-@app.get("/api/export/{job_id}.tsv", response_class=PlainTextResponse)
-def api_export(job_id: str) -> Response:
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "no such job")
-    return Response(
-        table_tsv(job),
-        media_type="text/tab-separated-values",
-        headers={"Content-Disposition": 'attachment; filename="selected.tsv"'},
     )
 
 

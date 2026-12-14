@@ -81,13 +81,14 @@ function actions() {
       { key: "c",
         label: state.combined ? "separate chromatograms" : "one shared scale",
         run: toggleCombined },
-      { key: "e", label: "export workbook .xlsx", run: exportTable },
-      { key: "r", label: "export raw .xlsx", run: exportRaw },
+      { key: "e", label: "export analysis.xlsx", run: exportTable },
     );
   return list;
 }
 
-/* Everything the app binds, in any pane or state. */
+/* Everything the app binds, in any pane or state - plus "r", which it no
+   longer binds but must still swallow: to Vimium and friends r means reload,
+   and a reload in the middle of a batch throws the run away. */
 const CLAIMED_KEYS = new Set([
   "j", "k", "g", "G", "h", "l", "x", "n", "s", "f", "a", "d", "e", "r", "c", "?",
   " ", "Enter", "Escape", "Backspace", "Delete",
@@ -619,17 +620,12 @@ async function acceptFit() {
   keyHints();
 }
 
-/* Excel is what people here open these in. The workbook holds the table, the
-   chromatograms as live charts and the numbers they are drawn from; the .tsv
-   of each table is still served and still written beside the results. */
+/* One export, one file: the workbook holds the table, the separator, the
+   chromatograms as charts and every number behind them, so there is nothing
+   left for a second button to offer. */
 function exportTable() {
   if (!state.ticJob) return;
   window.location = `/api/export/${state.ticJob}.xlsx`;
-}
-
-function exportRaw() {
-  if (!state.ticJob) return;
-  window.location = `/api/export/${state.ticJob}/raw.xlsx`;
 }
 
 function toggleCombined() {
