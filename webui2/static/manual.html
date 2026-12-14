@@ -238,8 +238,8 @@
     chromatograms are a tab on the bottom panel, next to the worklist; finishing a batch switches you to them.</p>
     <p class="note">The charts in the workbook are real Excel charts, not pictures: they are drawn from the cells on
     the <b>raw tics</b> sheet, so they can be zoomed, restyled and read off, and they follow any edit to the numbers.
-    Nothing in the workbook is a picture: the separator is a scatter chart with a series per charge, each point a
-    cell that charge wins, and the fitted line is one more.
+    The separator is the one picture among them: it shades each cell by how much signal is in it, which a chart
+    cannot do.
     The yellow cell under the table, <b>plot every Nth point</b>, sets how many frames the chromatogram charts draw — 3 by default.
     Put 1 there to draw every frame, or raise it if a long run makes Excel sluggish. It only affects the drawing:
     every frame is always written to the <b>raw tics</b> sheet whatever the setting says.</p>
@@ -257,16 +257,15 @@
     <h2 id="files"><span class="no">08</span> Files you get</h2>
     <p>One export button, which works whether or not you chose a folder:</p>
     <div class="wrap"><table>
-      <tr><td><span class="btn">e export analysis.xlsx</span></td><td>the whole run in one Excel file — <code>analysis.xlsx</code>: the table, then the charge separator and the chromatograms as live charts, and a sheet apiece for the numbers behind them</td></tr>
+      <tr><td><span class="btn">e export analysis.xlsx</span></td><td>the whole run in one Excel file — <code>analysis.xlsx</code>: the table, the charge separator as a picture, the chromatograms as live charts, and the per-frame numbers they are drawn from</td></tr>
     </table></div>
     <p>If you chose a folder, finishing the TICs also writes the same workbook straight into it, stamped with the
     time the run finished. One run is one file — there is no sub-folder to open:</p>
     <div class="cmd">tickyticker-20261210-071522.xlsx</div>
-    <p>Three sheets:</p>
+    <p>Two sheets:</p>
     <div class="wrap"><table>
-      <tr><td><b>selected</b></td><td>the worklist table, then the charge separator and the chromatograms, all as charts</td></tr>
+      <tr><td><b>selected</b></td><td>the worklist table, the charge separator as a picture, and the chromatograms as charts</td></tr>
       <tr><td><b>raw tics</b></td><td>one row per MS1 frame, per dataset: retention time, the raw TIC and its two parts</td></tr>
-      <tr><td><b>charge separator</b></td><td>one row per m/z × mobility cell: the intensity of each charge, which one wins, and the height of the fitted line there</td></tr>
     </table></div>
 
     <h2 id="keys"><span class="no">09</span> Keys &amp; buttons</h2>
