@@ -316,7 +316,7 @@ def charge_map_png(result: charge_regions.ChargeRegionResult, scale: int = 6) ->
     return buffer.getvalue()
 
 
-def charge_map_tsv(result: charge_regions.ChargeRegionResult) -> str:
+def charge_map_rows(result: charge_regions.ChargeRegionResult) -> tuple[list[str], list[list]]:
     """Everything the separator picture is drawn from: one row per
     m/z x mobility cell, so it can be re-plotted without this app."""
     charges = [int(c) for c in result.charges]
@@ -330,22 +330,22 @@ def charge_map_tsv(result: charge_regions.ChargeRegionResult) -> str:
     line = result.line_data.get("line", {}) if isinstance(result.line_data, dict) else {}
     intercept, slope = line.get("intercept"), line.get("slope")
 
-    head = (["mz", "mobility"]
-            + [f"intensity_{c}plus" for c in charges]
-            + ["dominant_charge", "total_intensity", "separator_mobility"])
-    rows = ["\t".join(head)]
+    header = (["mz", "mobility"]
+              + [f"intensity_{c}plus" for c in charges]
+              + ["dominant_charge", "total_intensity", "separator_mobility"])
+    rows = []
     for row_index, mobility_value in enumerate(mobility):
         for column, mz_value in enumerate(mz):
-            cell_total = total[row_index, column]
-            separator = ("" if intercept is None or slope is None
-                         else f"{intercept + slope * mz_value:.6f}")
-            rows.append("\t".join([
-                f"{mz_value:.4f}", f"{mobility_value:.6f}",
-                *[f"{intensities[c, row_index, column]:.0f}" for c in range(len(charges))],
-                str(charges[dominant[row_index, column]]) if cell_total > 0 else "",
-                f"{cell_total:.0f}", separator,
-            ]))
-    return "\n".join(rows) + "\n"
+            cell_total = float(total[row_index, column])
+            rows.append([
+                round(float(mz_value), 4), round(float(mobility_value), 6),
+                *[int(intensities[c, row_index, column]) for c in range(len(charges))],
+                charges[dominant[row_index, column]] if cell_total > 0 else None,
+                int(cell_total),
+                None if intercept is None or slope is None
+                else round(intercept + slope * float(mz_value), 6),
+            ])
+    return header, rows
 
 
 def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 760, height: int = 150) -> str:
@@ -611,14 +611,10 @@ def write_outputs(job: Job, fit_job: Job | None, directory: Path) -> list[str]:
             path.write_text(payload, encoding="utf-8")
         written.append(str(path))
 
-    put("selected.tsv", table_tsv(job))
-    put("selected.xlsx", table_xlsx(job))
-    put("raw-tics.tsv", raw_tsv(job))
-    # No .png or .svg beside the run any more: the workbook carries the
-    # separator picture and draws the chromatograms itself, so copies here
-    # would only be the same thing again, less useful and larger.
-    if fit_job is not None and fit_job.fit is not None:
-        put("charge-separator.tsv", charge_map_tsv(fit_job.fit))
+    # One file. It carries the table, the separator and its grid, the
+    # chromatograms as charts, and every frame they are drawn from, so a
+    # folder of pictures and text copies beside it would only repeat itself.
+    put("analysis.xlsx", table_xlsx(job))
 
     return written
 
@@ -1115,6 +1111,14 @@ def table_xlsx(job: Job) -> bytes:
         summary.add_chart(chart, f"A{anchor}")
         anchor += 19
 
+    if job.fit is not None:
+        grid = book.create_sheet("charge separator")
+        grid_header, grid_rows = charge_map_rows(job.fit)
+        _fill(grid, grid_header, grid_rows,
+              {1: "0.0000", 2: "0.000000",
+               **{c: "#,##0" for c in range(3, len(grid_header))},
+               len(grid_header): "0.000000"})
+
     buffer = io.BytesIO()
     book.save(buffer)
     return buffer.getvalue()
@@ -1148,7 +1152,7 @@ def api_export_xlsx(job_id: str) -> Response:
     return Response(
         table_xlsx(job),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="selected.xlsx"'},
+        headers={"Content-Disposition": 'attachment; filename="analysis.xlsx"'},
     )
 
 
