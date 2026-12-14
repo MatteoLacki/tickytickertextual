@@ -28,7 +28,6 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
 from openpyxl.chart import Reference, ScatterChart, Series
-from openpyxl.drawing.image import Image as SheetImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
@@ -1049,18 +1048,80 @@ def table_xlsx(job: Job) -> bytes:
         data.column_dimensions[letter].width = len(title) + 3
 
     anchor = control + 2
-    # The separator is a picture, not a chart: it is a two-dimensional map of
-    # which charge wins in each m/z x mobility cell, which no Excel chart type
-    # draws. Its numbers travel beside the run as charge-separator.tsv.
-    held = []
+    # The separator is a map of which charge wins in each m/z x mobility cell.
+    # Excel has no heatmap, so it is drawn as one scatter series per charge:
+    # every cell that charge wins, at its own m/z and mobility. Excel draws
+    # it, from the cells, like everything else here.
     if job.fit is not None:
-        label = summary.cell(row=anchor, column=1,
-                             value="charge separator — dominant charge per m/z × mobility cell")
-        label.font = Font(name="Arial", bold=True)
-        picture = SheetImage(io.BytesIO(charge_map_png(job.fit)))
-        held.append(picture)
-        summary.add_image(picture, f"A{anchor + 1}")
-        anchor += 2 + int(picture.height / 20) + 1
+        grid = book.create_sheet("charge separator")
+        grid_header, grid_rows = charge_map_rows(job.fit)
+        _fill(grid, grid_header, grid_rows,
+              {1: "0.0000", 2: "0.000000",
+               **{c: "#,##0" for c in range(3, len(grid_header))},
+               len(grid_header): "0.000000"})
+        last = len(grid_rows) + 1
+        charges = [int(c) for c in job.fit.charges]
+        dominant_column = get_column_letter(3 + len(charges))
+
+        # A column per charge, holding the mobility of the cells it wins and
+        # NA() elsewhere, so one scatter series picks out one charge.
+        first_helper = len(grid_header) + 1
+        for offset, charge in enumerate(charges):
+            column = first_helper + offset
+            head = grid.cell(row=1, column=column, value=f"mobility where {charge}+ wins")
+            head.font = Font(name="Arial", bold=True)
+            head.alignment = Alignment(horizontal="left")
+            for row in range(2, last + 1):
+                cell = grid.cell(
+                    row=row, column=column,
+                    value=f"=IF({dominant_column}{row}={charge},B{row},NA())")
+                cell.font = Font(name="Arial")
+                cell.number_format = "0.000000"
+            grid.column_dimensions[get_column_letter(column)].width = len(head.value) + 3
+
+        # The fitted line is straight in these axes, so two points draw it.
+        line_column = first_helper + len(charges) + 1
+        mz_values = [row[0] for row in grid_rows]
+        line = job.fit.line_data.get("line", {}) if isinstance(job.fit.line_data, dict) else {}
+        intercept, slope = line.get("intercept"), line.get("slope")
+        for index, title in enumerate(("separator m/z", "separator mobility")):
+            head = grid.cell(row=1, column=line_column + index, value=title)
+            head.font = Font(name="Arial", bold=True)
+            grid.column_dimensions[get_column_letter(line_column + index)].width = len(title) + 3
+        if intercept is not None and slope is not None and mz_values:
+            for index, mz_value in enumerate((min(mz_values), max(mz_values))):
+                grid.cell(row=2 + index, column=line_column, value=mz_value)
+                grid.cell(row=2 + index, column=line_column + 1,
+                          value=round(intercept + slope * mz_value, 6))
+
+        separator = _chart("charge separator — which charge wins where", width=20, height=14)
+        separator.x_axis.title = "m/z"
+        separator.y_axis.title = "1/K0"
+        separator.x_axis.title.overlay = False
+        separator.y_axis.title.overlay = False
+        for offset, charge in enumerate(charges):
+            values = Reference(grid, min_col=first_helper + offset, min_row=2, max_row=last)
+            times = Reference(grid, min_col=1, min_row=2, max_row=last)
+            series = Series(values, times, title=f"{charge}+")
+            series.marker.symbol = "square"
+            series.marker.size = 3
+            red, green, blue = CHARGE_COLORS.get(charge, (200, 200, 200))
+            colour = f"{red:02X}{green:02X}{blue:02X}"
+            series.marker.graphicalProperties.solidFill = colour
+            series.marker.graphicalProperties.line.solidFill = colour
+            series.graphicalProperties.line.noFill = True      # markers only
+            separator.series.append(series)
+        if intercept is not None and slope is not None and mz_values:
+            fitted = Series(
+                Reference(grid, min_col=line_column + 1, min_row=2, max_row=3),
+                Reference(grid, min_col=line_column, min_row=2, max_row=3),
+                title="fitted separator")
+            fitted.marker.symbol = "none"
+            fitted.graphicalProperties.line.solidFill = "000000"
+            fitted.graphicalProperties.line.width = 20000
+            separator.series.append(fitted)
+        summary.add_chart(separator, f"A{anchor}")
+        anchor += 29
 
     if len(spans) > 1:
         combined = _chart("raw TIC, every dataset on one scale")
@@ -1075,14 +1136,6 @@ def table_xlsx(job: Job) -> bytes:
         chart.series.append(_trace(data, 4, 9, first, last, "above line (Q)"))
         summary.add_chart(chart, f"A{anchor}")
         anchor += 19
-
-    if job.fit is not None:
-        grid = book.create_sheet("charge separator")
-        grid_header, grid_rows = charge_map_rows(job.fit)
-        _fill(grid, grid_header, grid_rows,
-              {1: "0.0000", 2: "0.000000",
-               **{c: "#,##0" for c in range(3, len(grid_header))},
-               len(grid_header): "0.000000"})
 
     buffer = io.BytesIO()
     book.save(buffer)
