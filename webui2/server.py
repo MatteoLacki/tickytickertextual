@@ -28,8 +28,9 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
 from openpyxl.chart import Reference, ScatterChart, Series
-from openpyxl.styles import Alignment, Font
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl.workbook.defined_name import DefinedName
 from PIL import Image, ImageDraw, ImageFont
 from tickyticker import charge_regions
 
@@ -983,11 +984,14 @@ def _chart(title: str, width: int = 30, height: int = 9) -> ScatterChart:
     return chart
 
 
+PLOT_STRIDE_DEFAULT = 3
+
+
 def table_xlsx(job: Job) -> bytes:
     """One workbook with the lot: the table on top, the chromatograms under
     it as real Excel charts, and the numbers they are drawn from on a second
-    sheet. The charts are live - they redraw from the cells, so they can be
-    restyled, zoomed and read off, which a picture cannot."""
+    sheet. The charts are live - they redraw from the cells, so they zoom,
+    restyle, and follow any edit to the numbers."""
     book = Workbook()
     summary = book.active
     summary.title = "selected"
@@ -999,7 +1003,24 @@ def table_xlsx(job: Job) -> bytes:
             for row in tic_rows(job)]
     _fill(summary, header, rows, {5: "#,##0", 6: "0.00%", 7: "#,##0", 8: "0.00%"})
 
-    # The numbers behind the charts, one row per frame.
+    # Every frame is kept. The charts read a thinned copy of it, because a
+    # run of several thousand frames makes Excel crawl, and the curve looks
+    # the same either way. How thinned is a cell someone can change.
+    control = len(rows) + 3
+    summary.cell(row=control, column=1, value="plot every Nth point").font = Font(
+        name="Arial", bold=True)
+    knob = summary.cell(row=control, column=2, value=PLOT_STRIDE_DEFAULT)
+    knob.font = Font(name="Arial", color="0000FF")      # an input, not a result
+    knob.fill = PatternFill("solid", fgColor="FFFF00")
+    knob.number_format = "0"
+    summary.cell(
+        row=control, column=3,
+        value="1 draws every frame. The charts redraw when this changes; "
+              "no data is lost either way - every frame stays on the 'raw tics' sheet.",
+    ).font = Font(name="Arial", italic=True, color="808080")
+    book.defined_names.add(
+        DefinedName("plot_stride", attr_text=f"selected!$B${control}"))
+
     data = book.create_sheet("raw tics")
     raw_header = ["dataset", "description", "frame_id", "retention_time_min",
                   "tic_below_line", "tic_above_line", "raw_tic"]
@@ -1024,19 +1045,38 @@ def table_xlsx(job: Job) -> bytes:
     _fill(data, raw_header, raw_rows,
           {4: "0.000", 5: "#,##0", 6: "#,##0", 7: "#,##0"})
 
-    # Charts go under the table, in the order the datasets were run.
-    anchor = len(rows) + 4
+    # The thinned copies the charts actually read. NA() is what makes Excel
+    # leave a point out and carry the line straight through the gap; a blank
+    # or a zero would put a notch in the curve instead.
+    plotted = {8: ("below line, plotted", "E"),
+               9: ("above line, plotted", "F"),
+               10: ("raw TIC, plotted", "G")}
+    for column, (title, source) in plotted.items():
+        letter = get_column_letter(column)
+        cell = data.cell(row=1, column=column, value=title)
+        cell.font = Font(name="Arial", bold=True)
+        cell.alignment = Alignment(horizontal="left")
+        for row in range(2, len(raw_rows) + 2):
+            formula = data.cell(
+                row=row, column=column,
+                value=f"=IF(MOD(ROW()-2,MAX(1,plot_stride))=0,{source}{row},NA())",
+            )
+            formula.font = Font(name="Arial")
+            formula.number_format = "#,##0"
+        data.column_dimensions[letter].width = len(title) + 3
+
+    anchor = control + 2
     if len(spans) > 1:
         combined = _chart("raw TIC, every dataset on one scale")
         for name, first, last in spans:
-            combined.series.append(_trace(data, 4, 7, first, last, name))
+            combined.series.append(_trace(data, 4, 10, first, last, name))
         summary.add_chart(combined, f"A{anchor}")
         anchor += 19
     for name, first, last in spans:
         chart = _chart(f"{name} — raw TIC and its split")
-        chart.series.append(_trace(data, 4, 7, first, last, "raw TIC"))
-        chart.series.append(_trace(data, 4, 5, first, last, "below line (QQ)"))
-        chart.series.append(_trace(data, 4, 6, first, last, "above line (Q)"))
+        chart.series.append(_trace(data, 4, 10, first, last, "raw TIC"))
+        chart.series.append(_trace(data, 4, 8, first, last, "below line (QQ)"))
+        chart.series.append(_trace(data, 4, 9, first, last, "above line (Q)"))
         summary.add_chart(chart, f"A{anchor}")
         anchor += 19
 

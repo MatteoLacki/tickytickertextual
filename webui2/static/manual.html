@@ -237,7 +237,10 @@
     <p>The charge separator sits in the top row beside the file panes, so it stays in view while you work. The
     chromatograms are a tab on the bottom panel, next to the worklist; finishing a batch switches you to them.</p>
     <p class="note">The charts in the workbook are real Excel charts, not pictures: they are drawn from the cells on
-    the <b>raw tics</b> sheet, so they can be zoomed, restyled and read off, and they follow any edit to the numbers.</p>
+    the <b>raw tics</b> sheet, so they can be zoomed, restyled and read off, and they follow any edit to the numbers.
+    The yellow cell under the table, <b>plot every Nth point</b>, sets how many frames the charts draw — 3 by default.
+    Put 1 there to draw every frame, or raise it if a long run makes Excel sluggish. It only affects the drawing:
+    every frame is always written to the <b>raw tics</b> sheet whatever the setting says.</p>
     <p>Every chromatogram carries three traces: the <b>raw TIC</b> as measured, and the two parts the separating
     line cuts it into — <b>below the line (QQ)</b> and <b>above it (Q)</b>. The two parts sum to the raw trace, so
     you can see at a glance how much of the signal the split accounts for at any point in the gradient.</p>
