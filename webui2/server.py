@@ -27,6 +27,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
+from openpyxl.chart import Reference, ScatterChart, Series
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 from PIL import Image, ImageDraw, ImageFont
@@ -921,13 +922,10 @@ def raw_tsv(job: Job) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _workbook(sheet_name: str, header: list[str], rows: list[list], formats: dict[int, str]) -> bytes:
+def _fill(sheet, header: list[str], rows: list[list], formats: dict[int, str]) -> None:
     """A plain data sheet: no formulas, so nothing to recalculate."""
-    book = Workbook()
-    sheet = book.active
-    sheet.title = sheet_name
     sheet.append(header)
-    for index, text in enumerate(header, start=1):
+    for index in range(1, len(header) + 1):
         cell = sheet.cell(row=1, column=index)
         cell.font = Font(name="Arial", bold=True)
         cell.alignment = Alignment(horizontal="left")
@@ -943,24 +941,108 @@ def _workbook(sheet_name: str, header: list[str], rows: list[list], formats: dic
         widest = max([len(str(text))] + [len(str(r[index - 1])) for r in rows] or [0])
         sheet.column_dimensions[get_column_letter(index)].width = min(48, widest + 3)
     sheet.freeze_panes = "A2"
+
+
+def _workbook(sheet_name: str, header: list[str], rows: list[list],
+              formats: dict[int, str]) -> bytes:
+    book = Workbook()
+    book.active.title = sheet_name
+    _fill(book.active, header, rows, formats)
     buffer = io.BytesIO()
     book.save(buffer)
     return buffer.getvalue()
 
 
+def _trace(sheet, x_column: int, y_column: int, first: int, last: int, label: str) -> Series:
+    """One line on a chart, read straight out of the data sheet."""
+    values = Reference(sheet, min_col=y_column, min_row=first, max_row=last)
+    times = Reference(sheet, min_col=x_column, min_row=first, max_row=last)
+    series = Series(values, times, title=label)
+    series.marker.symbol = "none"
+    series.smooth = False
+    return series
+
+
+def _chart(title: str, width: int = 30, height: int = 9) -> ScatterChart:
+    chart = ScatterChart()
+    chart.title = title
+    chart.style = 2
+    chart.x_axis.title = "retention time (min)"
+    chart.y_axis.title = "TIC"
+    chart.width, chart.height = width, height
+    chart.roundedCorners = False
+    # Without these Excel is free to draw the title over the plot, or no axes.
+    chart.x_axis.delete = False
+    chart.y_axis.delete = False
+    chart.title.overlay = False
+    chart.x_axis.title.overlay = False
+    chart.y_axis.title.overlay = False
+    if chart.legend is not None:
+        chart.legend.overlay = False
+        chart.legend.position = "r"
+    return chart
+
+
 def table_xlsx(job: Job) -> bytes:
+    """One workbook with the lot: the table on top, the chromatograms under
+    it as real Excel charts, and the numbers they are drawn from on a second
+    sheet. The charts are live - they redraw from the cells, so they can be
+    restyled, zoomed and read off, which a picture cannot."""
+    book = Workbook()
+    summary = book.active
+    summary.title = "selected"
+
     header = ["dataset", "description", "gradient", "volume",
               "QQ", "QQ / QQ-HeLa", "Q", "Q / Q-HeLa"]
-    rows = []
-    for row in tic_rows(job):
-        rows.append([
-            row["name"], row["description"], row["gradient"], row["volume"],
-            row.get("qq"), row.get("qq_rel"), row.get("q"), row.get("q_rel"),
-        ])
-    # Ratios are stored as fractions and shown as percentages, so they stay
-    # usable in a formula rather than being text.
-    return _workbook("selected", header, rows,
-                     {5: "#,##0", 6: "0.00%", 7: "#,##0", 8: "0.00%"})
+    rows = [[row["name"], row["description"], row["gradient"], row["volume"],
+             row.get("qq"), row.get("qq_rel"), row.get("q"), row.get("q_rel")]
+            for row in tic_rows(job)]
+    _fill(summary, header, rows, {5: "#,##0", 6: "0.00%", 7: "#,##0", 8: "0.00%"})
+
+    # The numbers behind the charts, one row per frame.
+    data = book.create_sheet("raw tics")
+    raw_header = ["dataset", "description", "frame_id", "retention_time_min",
+                  "tic_below_line", "tic_above_line", "raw_tic"]
+    raw_rows: list[list] = []
+    spans: list[tuple[str, int, int]] = []
+    for path in job.order:
+        result = job.tics.get(path)
+        if not isinstance(result, charge_regions.LineTicResult):
+            continue
+        meta = dataset_metadata(Path(path))
+        first = len(raw_rows) + 2          # +1 for the header, +1 for 1-based
+        for frame, seconds, below, above, raw in zip(
+            result.frame_ids, result.retention_times_seconds,
+            result.tic_below_line_per_frame, result.tic_above_line_per_frame,
+            result.raw_tic_per_frame,
+        ):
+            raw_rows.append([meta["name"], meta["description"] or "", int(frame),
+                             round(float(seconds) / 60.0, 4),
+                             int(below), int(above), int(raw)])
+        if len(raw_rows) + 1 >= first:
+            spans.append((meta["name"], first, len(raw_rows) + 1))
+    _fill(data, raw_header, raw_rows,
+          {4: "0.000", 5: "#,##0", 6: "#,##0", 7: "#,##0"})
+
+    # Charts go under the table, in the order the datasets were run.
+    anchor = len(rows) + 4
+    if len(spans) > 1:
+        combined = _chart("raw TIC, every dataset on one scale")
+        for name, first, last in spans:
+            combined.series.append(_trace(data, 4, 7, first, last, name))
+        summary.add_chart(combined, f"A{anchor}")
+        anchor += 19
+    for name, first, last in spans:
+        chart = _chart(f"{name} — raw TIC and its split")
+        chart.series.append(_trace(data, 4, 7, first, last, "raw TIC"))
+        chart.series.append(_trace(data, 4, 5, first, last, "below line (QQ)"))
+        chart.series.append(_trace(data, 4, 6, first, last, "above line (Q)"))
+        summary.add_chart(chart, f"A{anchor}")
+        anchor += 19
+
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
 
 
 def raw_xlsx(job: Job) -> bytes:

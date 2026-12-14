@@ -236,6 +236,8 @@
     <h2 id="pictures"><span class="no">07</span> The pictures</h2>
     <p>The charge separator sits in the top row beside the file panes, so it stays in view while you work. The
     chromatograms are a tab on the bottom panel, next to the worklist; finishing a batch switches you to them.</p>
+    <p class="note">The charts in the workbook are real Excel charts, not pictures: they are drawn from the cells on
+    the <b>raw tics</b> sheet, so they can be zoomed, restyled and read off, and they follow any edit to the numbers.</p>
     <p>Every chromatogram carries three traces: the <b>raw TIC</b> as measured, and the two parts the separating
     line cuts it into — <b>below the line (QQ)</b> and <b>above it (Q)</b>. The two parts sum to the raw trace, so
     you can see at a glance how much of the signal the split accounts for at any point in the gradient.</p>
@@ -250,13 +252,14 @@
     <h2 id="files"><span class="no">08</span> Files you get</h2>
     <p>Two export buttons work whether or not you chose a folder:</p>
     <div class="wrap"><table>
-      <tr><td><span class="btn">e export table .xlsx</span></td><td>one row per dataset: the numbers in the worklist, as an Excel sheet</td></tr>
+      <tr><td><span class="btn">e export workbook .xlsx</span></td><td>the whole run in one Excel file: the worklist table, the chromatograms as live charts beneath it, and a second sheet with the per-frame numbers they are drawn from</td></tr>
       <tr><td><span class="btn">r export raw .xlsx</span></td><td>one row per frame: retention time with the raw TIC and its two parts</td></tr>
     </table></div>
     <p>If you chose a folder, finishing the TICs also writes a timestamped directory there containing both tables, the
     charge-separator PNG, a chromatogram per dataset as SVG <em>and</em> PNG, and the shared-scale pair:</p>
     <div class="cmd">tickyticker-20261210-071522/
-  selected.xlsx  selected.tsv       <span class="ghost">the worklist table, both ways</span>
+  selected.xlsx                     <span class="ghost">table + charts + the numbers behind them</span>
+  selected.tsv                      <span class="ghost">the table alone, as text</span>
   raw-tics.xlsx  raw-tics.tsv       <span class="ghost">per-frame numbers, both ways</span>
   charge-separator.png
   chromatogram-&lt;dataset&gt;.svg        <span class="ghost">and .png</span>

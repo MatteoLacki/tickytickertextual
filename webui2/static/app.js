@@ -81,7 +81,7 @@ function actions() {
       { key: "c",
         label: state.combined ? "separate chromatograms" : "one shared scale",
         run: toggleCombined },
-      { key: "e", label: "export table .xlsx", run: exportTable },
+      { key: "e", label: "export workbook .xlsx", run: exportTable },
       { key: "r", label: "export raw .xlsx", run: exportRaw },
     );
   return list;
@@ -619,8 +619,9 @@ async function acceptFit() {
   keyHints();
 }
 
-/* Excel is what people here open these in; the .tsv of each is still served
-   and still written beside the results. */
+/* Excel is what people here open these in. The workbook holds the table, the
+   chromatograms as live charts and the numbers they are drawn from; the .tsv
+   of each table is still served and still written beside the results. */
 function exportTable() {
   if (!state.ticJob) return;
   window.location = `/api/export/${state.ticJob}.xlsx`;
