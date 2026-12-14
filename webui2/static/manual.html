@@ -255,18 +255,16 @@
     <h2 id="files"><span class="no">08</span> Files you get</h2>
     <p>Two export buttons work whether or not you chose a folder:</p>
     <div class="wrap"><table>
-      <tr><td><span class="btn">e export workbook .xlsx</span></td><td>the whole run in one Excel file: the worklist table, the chromatograms as live charts beneath it, and a second sheet with the per-frame numbers they are drawn from</td></tr>
+      <tr><td><span class="btn">e export workbook .xlsx</span></td><td>the whole run in one Excel file: the worklist table, the charge separator as a picture, the chromatograms as live charts, and a sheet with the per-frame numbers they are drawn from</td></tr>
       <tr><td><span class="btn">r export raw .xlsx</span></td><td>one row per frame: retention time with the raw TIC and its two parts</td></tr>
     </table></div>
-    <p>If you chose a folder, finishing the TICs also writes a timestamped directory there containing both tables, the
-    charge-separator PNG, a chromatogram per dataset as SVG <em>and</em> PNG, and the shared-scale pair:</p>
+    <p>If you chose a folder, finishing the TICs also writes a timestamped directory there. It holds the workbook and
+    the numbers in plain text — no PNG or SVG, since the workbook carries every picture now:</p>
     <div class="cmd">tickyticker-20261210-071522/
-  selected.xlsx                     <span class="ghost">table + charts + the numbers behind them</span>
+  selected.xlsx                     <span class="ghost">the whole run: table, separator, charts, numbers</span>
   selected.tsv                      <span class="ghost">the table alone, as text</span>
-  raw-tics.xlsx  raw-tics.tsv       <span class="ghost">per-frame numbers, both ways</span>
-  charge-separator.png
-  chromatogram-&lt;dataset&gt;.svg        <span class="ghost">and .png</span>
-  chromatograms-shared-scale.svg    <span class="ghost">and .png</span></div>
+  raw-tics.tsv                      <span class="ghost">one row per MS1 frame, per dataset</span>
+  charge-separator.tsv              <span class="ghost">the grid the separator picture is drawn from</span></div>
 
     <h2 id="keys"><span class="no">09</span> Keys &amp; buttons</h2>
     <p>Everything the app advertises as a key is also a button, so nothing depends on a keystroke reaching the page —

@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
 from openpyxl.chart import Reference, ScatterChart, Series
+from openpyxl.drawing.image import Image as SheetImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
@@ -315,6 +316,38 @@ def charge_map_png(result: charge_regions.ChargeRegionResult, scale: int = 6) ->
     return buffer.getvalue()
 
 
+def charge_map_tsv(result: charge_regions.ChargeRegionResult) -> str:
+    """Everything the separator picture is drawn from: one row per
+    m/z x mobility cell, so it can be re-plotted without this app."""
+    charges = [int(c) for c in result.charges]
+    mz = (np.asarray(result.mz_edges[:-1]) + np.asarray(result.mz_edges[1:])) / 2
+    mobility = (np.asarray(result.mobility_edges[:-1])
+                + np.asarray(result.mobility_edges[1:])) / 2
+    intensities = np.asarray(result.intensities, dtype=float)
+    dominant = np.argmax(intensities, axis=0)
+    total = intensities.sum(axis=0)
+
+    line = result.line_data.get("line", {}) if isinstance(result.line_data, dict) else {}
+    intercept, slope = line.get("intercept"), line.get("slope")
+
+    head = (["mz", "mobility"]
+            + [f"intensity_{c}plus" for c in charges]
+            + ["dominant_charge", "total_intensity", "separator_mobility"])
+    rows = ["\t".join(head)]
+    for row_index, mobility_value in enumerate(mobility):
+        for column, mz_value in enumerate(mz):
+            cell_total = total[row_index, column]
+            separator = ("" if intercept is None or slope is None
+                         else f"{intercept + slope * mz_value:.6f}")
+            rows.append("\t".join([
+                f"{mz_value:.4f}", f"{mobility_value:.6f}",
+                *[f"{intensities[c, row_index, column]:.0f}" for c in range(len(charges))],
+                str(charges[dominant[row_index, column]]) if cell_total > 0 else "",
+                f"{cell_total:.0f}", separator,
+            ]))
+    return "\n".join(rows) + "\n"
+
+
 def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 760, height: int = 150) -> str:
     """A below/above-line chromatogram as plain SVG - no JS, no plotting library."""
     minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
@@ -581,25 +614,13 @@ def write_outputs(job: Job, fit_job: Job | None, directory: Path) -> list[str]:
     put("selected.tsv", table_tsv(job))
     put("selected.xlsx", table_xlsx(job))
     put("raw-tics.tsv", raw_tsv(job))
-    put("raw-tics.xlsx", raw_xlsx(job))
+    # No .png or .svg beside the run any more: the workbook carries the
+    # separator picture and draws the chromatograms itself, so copies here
+    # would only be the same thing again, less useful and larger.
     if fit_job is not None and fit_job.fit is not None:
-        put("charge-separator.png", charge_map_png(fit_job.fit))
+        put("charge-separator.tsv", charge_map_tsv(fit_job.fit))
 
-    series = []
-    for path in job.order:
-        result = job.tics.get(path)
-        if isinstance(result, charge_regions.LineTicResult):
-            name = Path(path).name
-            put(f"chromatogram-{name}.svg", chromatogram_svg(result))
-            put(f"chromatogram-{name}.png", chromatogram_png(result))
-            series.append((name, result))
-    if series:
-        put("chromatograms-shared-scale.svg", combined_chromatogram_svg(series))
-        put("chromatograms-shared-scale.png", combined_chromatogram_png(series))
     return written
-
-
-# ------------------------------------------------------------------------ api
 
 
 def asset_version() -> str:
@@ -792,6 +813,7 @@ def api_tic(payload: dict) -> dict:
     line = fit_job.fit.line_data["line"]
     directory = save_path(payload["save_dir"]) if payload.get("save_dir") else None
     job = Job(kind="tic", settings=fit_job.settings)
+    job.fit = fit_job.fit          # the workbook embeds the separator picture
     job.order = [str(p) for p in datasets]
     job_id = uuid.uuid4().hex
     JOBS[job_id] = job
@@ -1066,6 +1088,19 @@ def table_xlsx(job: Job) -> bytes:
         data.column_dimensions[letter].width = len(title) + 3
 
     anchor = control + 2
+    # The separator is a picture, not a chart: it is a two-dimensional map of
+    # which charge wins in each m/z x mobility cell, which no Excel chart type
+    # draws. Its numbers travel beside the run as charge-separator.tsv.
+    held = []
+    if job.fit is not None:
+        label = summary.cell(row=anchor, column=1,
+                             value="charge separator — dominant charge per m/z × mobility cell")
+        label.font = Font(name="Arial", bold=True)
+        picture = SheetImage(io.BytesIO(charge_map_png(job.fit)))
+        held.append(picture)
+        summary.add_image(picture, f"A{anchor + 1}")
+        anchor += 2 + int(picture.height / 20) + 1
+
     if len(spans) > 1:
         combined = _chart("raw TIC, every dataset on one scale")
         for name, first, last in spans:
