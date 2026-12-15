@@ -14,6 +14,7 @@ import sys
 import time
 from pathlib import Path
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 PASS, FAIL = "ok  ", "FAIL"
@@ -102,7 +103,15 @@ def run(url: str, shots: Path, with_fit: bool = False) -> int:
 
         if has_datasets:
             page.locator("#current-body .row.dataset").first.click()
-            page.wait_for_timeout(600)
+            # The first read of a folder goes to the raw store over the
+            # network; a fixed wait is a coin toss on a cold cache.
+            try:
+                page.wait_for_function(
+                    """() => !document.querySelector('#preview-body')
+                                      .innerText.includes('reading metadata')""",
+                    timeout=20000)
+            except PlaywrightTimeout:
+                pass
             check("selection pane shows dataset details",
                   "Description" in page.locator("#preview-body").inner_text(),
                   page.locator("#preview-body").inner_text()[:60].replace("\n", " "))
@@ -134,6 +143,55 @@ def run(url: str, shots: Path, with_fit: bool = False) -> int:
               return bad;
             }""")
             check("no column overlaps the next", not overlap, str(overlap[:3]))
+
+            # --- the injection volume column -------------------------------
+            # The real numbers need a whole batch to run; the column, its
+            # header and its formatting do not, so fake one finished row.
+            shown = page.evaluate("""() => {
+              const path = state.picked[0];
+              const before = state.ticRows;
+              state.ticRows = [{ path, qq: 100000000, qq_rel: 0.5,
+                                 q: 10000000, q_rel: 0.5, mm_volume: 4 }];
+              renderView();
+              const text = document.querySelector('#view-body').innerText;
+              state.ticRows = before;
+              renderView();
+              return text;
+            }""")
+            check("the worklist shows the injection volume to inject next",
+                  "MM Inj. V" in shown and "4.00" in shown,
+                  " ".join(shown.split("\n")[:2])[:90])
+
+            # --- the injection inputs must be on the settings dialog --------
+            fields = page.evaluate("""() => {
+              const ids = ['qc_type', 'qc_amount_ng', 'target_amount_ng'];
+              return ids.map(id => {
+                const i = document.getElementById(id);
+                return i ? `${id}=${i.value}` : `${id} MISSING`;
+              });
+            }""")
+            check("settings offers the QC type and both amounts",
+                  not any("MISSING" in f for f in fields), ", ".join(fields))
+
+            # Changing the QC type must change what counts as a QC run, the
+            # way it changes the workbook's AVERAGEIF.
+            moved = page.evaluate("""() => {
+              const before = state.settings.qc_type;
+              const described = { description: 'a PlasmaPool run' };
+              const asHela = isQc(described.description);
+              state.settings.qc_type = 'PlasmaPool';
+              const asPlasma = isQc(described.description);
+              state.settings.qc_type = before;
+              return [asHela, asPlasma];
+            }""")
+            check("the QC type decides what counts as a QC run",
+                  moved == [False, True], f"HeLa={moved[0]}, PlasmaPool={moved[1]}")
+
+            # --- and the chromatograms tab must be gone ---------------------
+            check("no chromatograms panel is left on the page",
+                  page.evaluate("typeof renderChromatograms") == "undefined"
+                  and "chromatograms" not in page.locator("#view-tabs").inner_text(),
+                  page.locator("#view-tabs").inner_text())
 
         # --- the export buttons must hand back a workbook ---------------------
         # It is only on screen once a batch has run, so look at what it does.

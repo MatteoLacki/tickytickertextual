@@ -200,9 +200,8 @@
     <span class="mono">…</span> until their row has been visited.</div>
 
     <h2 id="worklist"><span class="no">04</span> The :selected: list</h2>
-    <p>The bottom of the window is one full-width panel with a tab per thing worth showing: <b>:selected:</b> as soon
-    as you pick a dataset, and <b>chromatograms</b> once the TICs have run. The worklist has the whole width, so its
-    columns have room to line up.</p>
+    <p>The bottom of the window is one full-width panel holding the worklist. It has the whole width, so its columns
+    have room to line up.</p>
     <p>The worklist appears as soon as you pick something. <kbd>Ctrl</kbd>+<kbd>↓</kbd> moves the keyboard into it and
     <kbd>Ctrl</kbd>+<kbd>↑</kbd> returns to the files; the pane with the keyboard has a blue border, and the cursor is
     only drawn in that pane.</p>
@@ -231,28 +230,40 @@
     <p><span class="btn primary">a accept and split TICs</span> applies the accepted line to every dataset in the
     batch. Each row fills in as it finishes: raw <b>QQ</b> and <b>Q</b> counts, each as a percentage of the mean of
     the HeLa references, so a run at 122% carried more signal than the QC did.</p>
+    <p>The last column, <b>MM Inj. V (µl)</b>, is the answer the
+    <span class="mono">Lademengenanpassung</span> spreadsheet used to be filled in by hand to get: the volume to
+    inject in the main measurement so this sample puts the target amount on column. It is
+    <span class="mono">QC&nbsp;average&nbsp;QQ / this&nbsp;row's&nbsp;QQ × target&nbsp;amount / QC&nbsp;amount
+    × this&nbsp;row's&nbsp;injection&nbsp;volume</span>, with the QC average taken over the HeLa rows of the
+    batch. Because it uses each run's own injection volume, two runs with the same TIC but different volumes get
+    different answers — the more concentrated one needs less.</p>
+    <p class="note">On the page the amounts are the defaults, 100&nbsp;ng of QC on column and 200&nbsp;ng wanted. In
+    the workbook they are cells you can change, and every volume follows.</p>
     <p class="note">A dataset that fails is marked and the batch carries on — one bad file does not sink the run.</p>
 
     <h2 id="pictures"><span class="no">07</span> The pictures</h2>
-    <p>The charge separator sits in the top row beside the file panes, so it stays in view while you work. The
-    chromatograms are a tab on the bottom panel, next to the worklist; finishing a batch switches you to them.</p>
-    <p class="note">The charts in the workbook are real Excel charts, not pictures: they are drawn from the cells on
-    the <b>raw tics</b> sheet, so they can be zoomed, restyled and read off, and they follow any edit to the numbers.
-    The separator is the one picture among them: it shades each cell by how much signal is in it, which a chart
-    cannot do.
-    The yellow cell under the table, <b>plot every Nth point</b>, sets how many frames the chromatogram charts draw — 3 by default.
-    Put 1 there to draw every frame, or raise it if a long run makes Excel sluggish. It only affects the drawing:
-    every frame is always written to the <b>raw tics</b> sheet whatever the setting says.</p>
+    <p>The charge separator sits in the top row beside the file panes, so it stays in view while you work. It is the
+    only picture the page draws: the chromatograms live in the workbook, as charts.</p>
+    <p class="note">They used to be a tab on the bottom panel as well. Two copies of the same curves had to be kept
+    in step, and the one on the page was the worse of them — a picture, at whatever size the pane happened to be.
+    The panel is gone; <span class="btn">e export analysis.xlsx</span> is where the chromatograms are.</p>
+    <p>The charts in the workbook are real Excel charts, not pictures: they are drawn from the cells on the
+    <b>raw tics</b> sheet, so they can be zoomed, restyled and read off, and they follow any edit to the numbers.
+    Every frame is drawn — nothing is thinned or sampled. Each chart is named for its dataset <i>and</i> its
+    description, and on the shared-scale chart the description is the legend entry, because a column of file names
+    does not say which sample is which.</p>
+    <p>The separator is the one picture in the workbook: it shades each cell by how much signal is in it, which a
+    chart cannot do.</p>
+    <p>The yellow cells under the table are the inputs: <b>QC type (normalise to)</b>, <b>QC amount on column
+    (ng)</b> and <b>target amount on column (ng)</b>. Between them they drive every <b>MM Inj. V</b>, and
+    <b>QC average QQ</b> below them shows what the QC rows averaged to, as a live
+    <span class="mono">AVERAGEIF</span> over the descriptions — so putting
+    <span class="mono">PlasmaPool</span> in the QC type cell re-averages the sheet against plasma runs instead.</p>
     <p>Every chromatogram carries three traces: the <b>raw TIC</b> as measured, and the two parts the separating
     line cuts it into — <b>below the line (QQ)</b> and <b>above it (Q)</b>. The two parts sum to the raw trace, so
-    you can see at a glance how much of the signal the split accounts for at any point in the gradient.</p>
-    <figure>
-      <img src="/static/manual/chromatograms-shared-scale.png" alt="Two datasets drawn on one set of axes with a common y scale">
-      <figcaption>The shared-scale view: every dataset on one set of axes with a common y maximum, so the traces are
-      directly comparable. Colour per run; the raw TIC is dotted, below-line solid, above-line dashed.</figcaption>
-    </figure>
-    <p>The tab bar toggles between <span class="btn">one per dataset</span> and <span class="btn">one shared
-    scale</span>. Retention time runs along the bottom in minutes.</p>
+    you can see at a glance how much of the signal the split accounts for at any point in the gradient. With more
+    than one dataset in the batch there is also a shared-scale chart: every raw TIC on one set of axes with a common
+    y maximum, so the runs are directly comparable. Retention time runs along the bottom in minutes.</p>
 
     <h2 id="files"><span class="no">08</span> Files you get</h2>
     <p>One export button, which works whether or not you chose a folder:</p>
@@ -264,7 +275,7 @@
     <div class="cmd">tickyticker-20261210-071522.xlsx</div>
     <p>Two sheets:</p>
     <div class="wrap"><table>
-      <tr><td><b>selected</b></td><td>the worklist table, the charge separator as a picture, and the chromatograms as charts</td></tr>
+      <tr><td><b>selected</b></td><td>the worklist table, the injection volumes computed from it, the inputs they are computed with, the charge separator as a picture, and the chromatograms as charts</td></tr>
       <tr><td><b>raw tics</b></td><td>one row per MS1 frame, per dataset: retention time, the raw TIC and its two parts</td></tr>
     </table></div>
 
@@ -284,10 +295,9 @@
     </table></div>
     <div class="wrap"><table>
       <caption>anywhere</caption>
-      <tr><td><kbd>s</kbd></td><td>analysis settings — m/z and RT windows, minimum intensity, frame stride</td></tr>
+      <tr><td><kbd>s</kbd></td><td>settings — m/z and RT windows, minimum intensity, frame stride, and the injection inputs: QC type and the two amounts on column</td></tr>
       <tr><td><kbd>f</kbd></td><td>estimate the charge split</td></tr>
       <tr><td><kbd>a</kbd> / <kbd>d</kbd></td><td>accept the fit and split TICs / discard it</td></tr>
-      <tr><td><kbd>c</kbd></td><td>switch between per-dataset and shared-scale chromatograms</td></tr>
       <tr><td><kbd>e</kbd></td><td>export the run as <code>analysis.xlsx</code></td></tr>
       <tr><td><kbd>?</kbd></td><td>this manual, in a new tab</td></tr>
     </table></div>

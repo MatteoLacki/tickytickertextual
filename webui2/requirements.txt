@@ -1,6 +1,7 @@
 # Everything the non-terminal web UI needs beyond the standard library.
-# The frontend has no dependencies at all: no npm, no build step, no CDN -
-# and the monospace font used in the raster plots ships in fonts/.
+# The frontend has no dependencies at all: no npm, no build step, no CDN.
+# Pillow is here for one picture only - the charge separator; the chromatograms
+# are Excel charts, so nothing draws text and no font has to be shipped.
 fastapi
 uvicorn
 pillow

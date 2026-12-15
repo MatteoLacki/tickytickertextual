@@ -27,3 +27,14 @@ max_sessions = 3
 # Shown next to the app name in the title bar. Says which machine this is, so
 # two deployments are not mistaken for each other - change it per install.
 label = "ON TRUENAS IN TickyTickerLXC"
+
+[injection]
+# The Lademengenanpassung inputs, as the terminal app had them. The settings
+# dialog starts from these; the exported workbook puts them in yellow cells so
+# the numbers can be retargeted after the fact.
+# Which runs are the QC: matched as a substring of the sample description.
+qc_type = "HeLa"
+# How much QC the pre-measurement put on column, and how much the main
+# measurement should put there.
+qc_amount_ng = 100.0
+target_amount_ng = 200.0

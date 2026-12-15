@@ -189,20 +189,6 @@ body.resizing { cursor: inherit; user-select: none; }
 #lower > #view-panel { flex: 1 1 auto; min-width: 0; margin: 0; }
 #lower > #view-panel[hidden] { display: none; }
 
-/* Tabs live in the panel's title bar: one per picture that exists. */
-#view-tabs { display: flex; gap: 2px; padding: 0; }
-.tab {
-  font: inherit;
-  color: var(--dim);
-  background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
-  padding: 0 10px;
-  cursor: pointer;
-}
-.tab:hover { color: var(--text); }
-.tab.active { color: var(--cyan); border-bottom-color: var(--cyan); }
-.tab.toggle { margin-left: auto; color: var(--amber); }
 #view-body { padding: 2px 0; display: flex; flex-direction: column; overflow: auto; }
 #fit-pane[hidden] { display: none; }
 /* The fit pane owns the figure's height, so the picture has something to
@@ -256,28 +242,6 @@ body.resizing { cursor: inherit; user-select: none; }
 .legend .c2 { color: var(--amber); }
 .legend .c3 { color: var(--green); }
 .legend .c4 { color: #ffffff; }
-#chromatograms {
-  display: grid;
-  /* A chromatogram is five times wider than it is tall, so a narrow column
-     makes an unreadable sliver of it. Few wide columns beat many thin ones:
-     the plots fill the row and only wrap when there is really room. */
-  grid-template-columns: repeat(auto-fit, minmax(560px, 1fr));
-  gap: 6px;
-  align-content: start;
-  overflow: auto;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-#chromatograms.single { grid-template-columns: 1fr; }
-#chromatograms .chrom { min-width: 0; }
-#chromatograms .chrom .label {
-  color: var(--dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-#chromatograms img { border: 1px solid var(--line); background: var(--bg); display: block; width: 100%; }
-
 #actionbar {
   display: flex;
   gap: 6px;
@@ -379,6 +343,14 @@ a.action { text-decoration: none; display: inline-flex; align-items: center; }
 #save-keys { margin-left: auto; }
 .modal-path { color: var(--cyan); margin-bottom: 4px; overflow-wrap: anywhere; }
 .modal-foot { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
+/* The settings modal has two halves now: what the analysis reads, and what
+   the table divides by. A labelled rule says which is which. */
+.modal-rule {
+  color: var(--dim);
+  margin: 10px 0 2px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
 .action[disabled] { color: var(--dim); border-color: var(--line); cursor: default; }
 #idle-body .path { color: var(--green); overflow-wrap: anywhere; }
 .idle-table { border-collapse: collapse; margin: 8px 0; font-variant-numeric: tabular-nums; }

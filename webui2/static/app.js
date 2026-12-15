@@ -10,7 +10,10 @@ const state = {
   parentEntries: [],
   picked: [],         // dataset paths, in selection order
   reference: null,
-  settings: { mz_min: 350, mz_max: 1200, rt_min: 0, rt_max: 0, min_intensity: 30, frame_stride: 1 },
+  settings: { mz_min: 350, mz_max: 1200, rt_min: 0, rt_max: 0, min_intensity: 30, frame_stride: 1,
+              // The Lademengenanpassung inputs. Not analysis arguments: they
+              // only decide what the table normalises to and divides by.
+              qc_type: "HeLa", qc_amount_ng: 100, target_amount_ng: 200 },
   fitJob: null,
   fitLine: null,
   ticJob: null,
@@ -22,8 +25,6 @@ const state = {
   focusPane: "current",   // "current" | "selected"
   selCursor: 0,
   helaOverride: {},       // path -> bool, when the auto-detection is wrong
-  combined: false,        // one shared-scale chromatogram, or one per dataset
-  view: "selected",       // which tab the bottom panel is showing
   fitInfo: null,
   saveDir: null,          // where the user said to write, the parent of each run
   savedFile: null,        // the file the last run actually wrote
@@ -78,9 +79,6 @@ function actions() {
     );
   if (state.ticRows.length)
     list.push(
-      { key: "c",
-        label: state.combined ? "separate chromatograms" : "one shared scale",
-        run: toggleCombined },
       { key: "e", label: "export analysis.xlsx", run: exportTable },
     );
   return list;
@@ -90,7 +88,7 @@ function actions() {
    longer binds but must still swallow: to Vimium and friends r means reload,
    and a reload in the middle of a batch throws the run away. */
 const CLAIMED_KEYS = new Set([
-  "j", "k", "g", "G", "h", "l", "x", "n", "s", "f", "a", "d", "e", "r", "c", "?",
+  "j", "k", "g", "G", "h", "l", "x", "n", "s", "f", "a", "d", "e", "r", "?",
   " ", "Enter", "Escape", "Backspace", "Delete",
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
 ]);
@@ -174,9 +172,17 @@ function keyHints() {
   for (const [key, label, run] of nav) bar.appendChild(keyButton(key, label, run, "nav"));
 }
 
+/* "Is this a QC run?" is a substring test on the description, the same one
+   the Lademengenanpassung sheet made with AVERAGEIF - so changing QC type in
+   settings changes what the batch normalises to, here and in the workbook. */
+function isQc(description) {
+  const needle = (state.settings.qc_type || "HeLa").trim().toLowerCase();
+  return Boolean(needle) && String(description || "").toLowerCase().includes(needle);
+}
+
 function isHela(path) {
   if (path in state.helaOverride) return state.helaOverride[path];
-  return Boolean(state.pickedMeta[path]?.hela ?? datasetByPath(path)?.hela);
+  return isQc((state.pickedMeta[path] || datasetByPath(path) || {}).description);
 }
 
 function datasetByPath(path) {
@@ -241,7 +247,7 @@ function renderPanes() {
     if (entry.kind === "dataset") {
       classes.push(state.picked.includes(entry.path) ? "marked" : "unmarked");
       if (entry.path === state.reference) classes.push("reference");
-      else if (entry.hela) classes.push("hela");
+      else if (isQc(entry.description)) classes.push("hela");
     }
     const cells =
       entry.kind === "folder"
@@ -318,7 +324,7 @@ function renderSelectedInto(body) {
   const pct = (v) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
 
   const columns = ["", "Path", "Description", "Gradient", "Volume"];
-  if (withResults) columns.push("QQ", "QQ / HeLa", "Q", "Q / HeLa");
+  if (withResults) columns.push("QQ", "QQ / HeLa", "Q", "Q / HeLa", "MM Inj. V (µl)");
 
   const bodyRows = state.picked.map((path) => {
     // Never let one unknown row throw and take the whole render with it.
@@ -338,6 +344,8 @@ function renderSelectedInto(body) {
         pct(result?.qq_rel),
         result?.q?.toLocaleString() ?? "…",
         pct(result?.q_rel),
+        // What to inject next time, the Lademengenanpassung sheet's one output.
+        result?.mm_volume != null ? result.mm_volume.toFixed(2) : "—",
       );
     }
     return { path, meta, hela, cells };
@@ -497,7 +505,7 @@ async function toggleSelect() {
   } else {
     state.picked.push(entry.path);
     state.pickedMeta[entry.path] = entry;
-    if (!state.reference && entry.hela) state.reference = entry.path;
+    if (!state.reference && isQc(entry.description)) state.reference = entry.path;
   }
   // Any change to the batch invalidates results computed for the old one.
   state.fitJob = state.fitLine = state.ticJob = state.fitInfo = null;
@@ -512,8 +520,21 @@ async function toggleSelect() {
 function readSettings() {
   for (const key of Object.keys(state.settings)) {
     const input = $(key);
-    if (input) state.settings[key] = Number(input.value);
+    if (!input) continue;
+    state.settings[key] =
+      input.type === "number" ? Number(input.value) : input.value.trim();
   }
+}
+
+/* Kept out of settingsPayload: charge_regions is called with those keys as
+   arguments, and would not know what to do with an amount in nanograms. */
+function injectionPayload() {
+  const s = state.settings;
+  return {
+    qc_type: s.qc_type || "HeLa",
+    qc_amount_ng: s.qc_amount_ng,
+    target_amount_ng: s.target_amount_ng,
+  };
 }
 
 function settingsPayload() {
@@ -592,7 +613,8 @@ async function acceptFit() {
     ({ job } = await api("/api/tic", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fit_job: state.fitJob, datasets: state.picked, save_dir: state.saveDir }),
+      body: JSON.stringify({ fit_job: state.fitJob, datasets: state.picked,
+                             save_dir: state.saveDir, injection: injectionPayload() }),
     }));
     state.ticJob = job;
     done = await poll(job, (j) => {
@@ -606,8 +628,6 @@ async function acceptFit() {
   state.ticRows = done.results || [];
   renderView();
   if (done.error) { setStatus(done.error, "error"); return; }
-  state.view = "chromatograms";   // the new pictures are what you want to see
-  renderView();
   if (done.saved && done.saved.length) {
     // The server makes a timestamped folder inside the chosen one; report
     // that, not the parent the user picked.
@@ -628,55 +648,25 @@ function exportTable() {
   window.location = `/api/export/${state.ticJob}.xlsx`;
 }
 
-function toggleCombined() {
-  state.combined = !state.combined;
-  renderView();
-  renderActions();
-  setStatus(state.combined ? "one shared y scale" : "one plot per dataset");
-}
-
-function availableViews() {
-  const views = [];
-  if (state.picked.length) views.push({ id: "selected", label: ":selected:" });
-  if (state.ticRows.some((r) => r.qq !== undefined))
-    views.push({ id: "chromatograms", label: "chromatograms" });
-  return views;
-}
-
+/* The bottom row is the worklist and nothing else. The chromatograms used to
+   be a tab beside it; they are charts in the workbook now, drawn from every
+   frame, so a second copy of them on the page was one to keep in step for no
+   one's benefit. */
 function renderView() {
   const panel = $("view-panel");
-  const views = availableViews();
-  panel.hidden = !views.length;
+  const showing = state.picked.length > 0;
+  panel.hidden = !showing;
   // Nothing below means no row at all - a remembered height must not reserve
   // a band of empty space.
-  $("lower").hidden = !views.length;
-  $("row-split").hidden = !views.length;
-  if (!views.length) return;
-  if (!views.some((v) => v.id === state.view)) state.view = views[0].id;
+  $("lower").hidden = !showing;
+  $("row-split").hidden = !showing;
+  if (!showing) return;
 
-  const tabs = $("view-tabs");
-  tabs.innerHTML = "";
-  for (const view of views) {
-    const tab = document.createElement("button");
-    tab.className = view.id === state.view ? "tab active" : "tab";
-    tab.textContent = view.label;
-    tab.onclick = () => { state.view = view.id; renderView(); renderActions(); };
-    tabs.appendChild(tab);
-  }
-  if (state.view === "chromatograms") {
-    const toggle = document.createElement("button");
-    toggle.className = "tab toggle";
-    toggle.textContent = state.combined ? "one per dataset" : "one shared scale";
-    toggle.onclick = toggleCombined;
-    tabs.appendChild(toggle);
-  }
-
+  $("view-tabs").textContent = ":selected:";
   const body = $("view-body");
   body.innerHTML = "";
-  if (state.view === "selected") renderSelectedInto(body);
-  else renderChromatograms(body);
-  panel.classList.toggle(
-    "focused", state.focusPane === "selected" && state.view === "selected");
+  renderSelectedInto(body);
+  panel.classList.toggle("focused", state.focusPane === "selected");
 }
 
 /* The fit has a pane of its own in the top row now, beside the file panes. */
@@ -717,31 +707,6 @@ function renderFit(body) {
         </div>
       </div>
     </div>`;
-}
-
-function renderChromatograms(body) {
-  const container = document.createElement("div");
-  container.id = "chromatograms";
-  container.className = state.combined ? "single" : "";
-  body.appendChild(container);
-
-  if (state.combined) {
-    container.innerHTML =
-      `<div class="chrom"><div class="label">all datasets, shared y scale`
-      + `<span class="axis-name"> · x: retention time (min)</span></div>`
-      + `<img src="/api/plot/chromatograms/${state.ticJob}.svg" alt="combined chromatogram"></div>`;
-    return;
-  }
-  for (const r of state.ticRows) {
-    if (r.qq === undefined) continue;
-    const block = document.createElement("div");
-    block.className = "chrom";
-    block.innerHTML =
-      `<div class="label">${r.name} — ${r.description}`
-      + `<span class="axis-name"> · x: retention time (min)</span></div>`
-      + `<img src="/api/plot/chromatogram/${state.ticJob}.svg?dataset=${encodeURIComponent(r.path)}" alt="chromatogram">`;
-    container.appendChild(block);
-  }
 }
 
 // ------------------------------------------------------------------ keyboard
@@ -958,8 +923,8 @@ function initSplitters() {
 }
 
 /* A plot has a shape of its own - the charge separator is taller than it is
-   wide, the chromatograms much wider than tall - and squashing it to whatever
-   the pane happens to be makes it hard to read. So the pane follows the
+   wide - and squashing it to whatever the pane happens to be makes it hard
+   to read. So the pane follows the
    picture: it takes the width that shows it at its own proportions within
    the row, rather than the picture being stretched to fill the column. */
 function fitFigureToPane() {
@@ -1337,6 +1302,15 @@ async function pickerKey(event) {
     $("deploy").textContent = info.label || "";
     IDLE_TIMEOUT_MS = info.idle_timeout_minutes * 60 * 1000;
     IDLE_WARNING_MS = IDLE_TIMEOUT_MS - info.idle_warning_minutes * 60 * 1000;
+    // The config's [injection] section is where these start; the dialog shows
+    // them so they can be changed for one batch without editing the server.
+    if (info.injection) {
+      Object.assign(state.settings, info.injection);
+      for (const key of ["qc_type", "qc_amount_ng", "target_amount_ng"]) {
+        const input = $(key);
+        if (input) input.value = state.settings[key];
+      }
+    }
     state.pickedMeta = {};
     renderSaveDir();
     initSplitters();

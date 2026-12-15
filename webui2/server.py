@@ -32,7 +32,7 @@ from openpyxl.drawing.image import Image as SheetImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 from tickyticker import charge_regions
 
 HERE = Path(__file__).resolve().parent
@@ -44,6 +44,9 @@ app = FastAPI()
 ROOT = Path("/mnt/ms/RAW")
 SAVE_ROOT = Path("/mnt/ms")
 SESSION = {"idle_timeout_minutes": 30, "idle_warning_minutes": 5, "max_sessions": 3}
+# Overridden by [injection] in the config, then by the settings dialog. The
+# terminal app kept the same three under [injection] in defaults.toml.
+INJECTION: dict = {}
 UI_LABEL = ""
 SESSIONS: dict[str, float] = {}          # session id -> last time it checked in
 SESSIONS_LOCK = threading.Lock()
@@ -79,6 +82,28 @@ def _gradient_text(seconds: float | None) -> str:
 
 
 _metadata_cache: dict[str, dict] = {}
+
+
+# Microlitres are what the autosampler and the Lademengenanpassung sheet both
+# speak, so everything downstream works in them whatever the file wrote.
+_VOLUME_SCALES = {"nl": 1e-3, "ul": 1.0, "µl": 1.0, "ml": 1e3, "l": 1e6}
+
+
+def _volume_ul(volume: str | None, unit: str | None) -> float | None:
+    """The injection volume as a number of microlitres, for the arithmetic.
+    The display string keeps whatever unit the instrument wrote; this does
+    not, because a column you divide by cannot carry a unit with it."""
+    if volume is None:
+        return None
+    # Greek mu and the micro sign look alike and both turn up in these files.
+    scale = _VOLUME_SCALES.get((unit or "ul").strip().lower().replace("μ", "µ"))
+    if scale is None:
+        return None
+    try:
+        microlitres = float(volume) * scale
+    except (TypeError, ValueError):
+        return None
+    return round(microlitres, 6) if np.isfinite(microlitres) else None
 
 
 def dataset_metadata(path: Path) -> dict:
@@ -142,6 +167,7 @@ def dataset_metadata(path: Path) -> dict:
         "description": description,
         "gradient": _gradient_text(gradient),
         "volume": f"{volume} {unit or ''}".strip() if volume else "NA",
+        "volume_ul": _volume_ul(volume, unit),
         "tdf_size": _size_text(_file_size(database)),
         "bin_size": _size_text(_file_size(path / "analysis.tdf_bin")),
         "mz_range": (
@@ -185,6 +211,9 @@ class Job:
     tics: dict = field(default_factory=dict)
     order: list[str] = field(default_factory=list)
     settings: dict = field(default_factory=dict)
+    # Kept apart from settings on purpose: these go nowhere near
+    # charge_regions, they only decide what the table divides by.
+    injection: dict = field(default_factory=dict)
     progress: float = 0.0
     saved: list[str] = field(default_factory=list)
 
@@ -316,254 +345,6 @@ def charge_map_png(result: charge_regions.ChargeRegionResult, scale: int = 6) ->
     return buffer.getvalue()
 
 
-def chromatogram_svg(tic: charge_regions.LineTicResult, width: int = 760, height: int = 150) -> str:
-    """A below/above-line chromatogram as plain SVG - no JS, no plotting library."""
-    minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
-    below = np.asarray(tic.tic_below_line_per_frame, dtype=float)
-    above = np.asarray(tic.tic_above_line_per_frame, dtype=float)
-    raw = np.asarray(tic.raw_tic_per_frame, dtype=float)
-    if minutes.size == 0:
-        return '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
-
-    pad_left, pad_bottom, pad_top, pad_right = 52, 18, 8, 8
-    plot_width = width - pad_left - pad_right
-    plot_height = height - pad_top - pad_bottom
-    x_max = float(minutes.max()) or 1.0
-    y_max = float(max(raw.max(initial=0.0), below.max(initial=0.0), above.max(initial=0.0))) or 1.0
-
-    def to_points(values: np.ndarray) -> str:
-        xs = pad_left + minutes / x_max * plot_width
-        ys = pad_top + plot_height - values / y_max * plot_height
-        return " ".join(f"{x:.1f},{y:.1f}" for x, y in zip(xs, ys))
-
-    ticks = []
-    for fraction in (0, 0.5, 1.0):
-        x = pad_left + fraction * plot_width
-        y = pad_top + plot_height - fraction * plot_height
-        ticks.append(
-            f'<line x1="{pad_left}" y1="{y:.1f}" x2="{width - pad_right}" y2="{y:.1f}" '
-            f'stroke="#21262d" stroke-width="1"/>'
-            f'<text x="{pad_left - 5}" y="{y + 3:.1f}" fill="#6e7681" font-size="9" '
-            f'text-anchor="end" font-family="monospace">{y_max * fraction:.1e}</text>'
-            f'<text x="{x:.1f}" y="{height - 5}" fill="#6e7681" font-size="9" '
-            f'text-anchor="middle" font-family="monospace">{x_max * fraction:.1f}</text>'
-        )
-
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
-        f'width="100%" preserveAspectRatio="xMidYMid meet">'
-        f'{"".join(ticks)}'
-        f'<polyline fill="none" stroke="#8b949e" stroke-width="1" points="{to_points(raw)}"/>'
-        f'<polyline fill="none" stroke="#58a6ff" stroke-width="1" points="{to_points(below)}"/>'
-        f'<polyline fill="none" stroke="#ffb86c" stroke-width="1" points="{to_points(above)}"/>'
-        f'<text x="{width - pad_right}" y="{pad_top + 8}" fill="#8b949e" font-size="9" '
-        f'text-anchor="end" font-family="monospace">raw TIC</text>'
-        f'<text x="{width - pad_right}" y="{pad_top + 19}" fill="#58a6ff" font-size="9" '
-        f'text-anchor="end" font-family="monospace">below line (QQ)</text>'
-        f'<text x="{width - pad_right}" y="{pad_top + 30}" fill="#ffb86c" font-size="9" '
-        f'text-anchor="end" font-family="monospace">above line (Q)</text>'
-        f"</svg>"
-    )
-
-
-def combined_chromatogram_svg(
-    series: list[tuple[str, charge_regions.LineTicResult]],
-    width: int = 1100,
-    height: int = 320,
-) -> str:
-    """Every dataset on one set of axes, sharing a y scale so the traces are
-    directly comparable. Below-line solid, above-line dashed, colour per run."""
-    if not series:
-        return '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
-
-    pad_left, pad_bottom, pad_top, pad_right = 62, 20, 8, 8
-    plot_width = width - pad_left - pad_right
-    plot_height = height - pad_top - pad_bottom
-    x_max = max(
-        float(np.asarray(t.retention_times_seconds, dtype=float).max(initial=0.0)) / 60.0
-        for _, t in series
-    ) or 1.0
-    y_max = max(
-        max(
-            float(np.asarray(t.raw_tic_per_frame, dtype=float).max(initial=0.0)),
-            float(np.asarray(t.tic_below_line_per_frame, dtype=float).max(initial=0.0)),
-            float(np.asarray(t.tic_above_line_per_frame, dtype=float).max(initial=0.0)),
-        )
-        for _, t in series
-    ) or 1.0
-
-    parts = []
-    for fraction in (0, 0.25, 0.5, 0.75, 1.0):
-        y = pad_top + plot_height - fraction * plot_height
-        x = pad_left + fraction * plot_width
-        parts.append(
-            f'<line x1="{pad_left}" y1="{y:.1f}" x2="{width - pad_right}" y2="{y:.1f}" '
-            f'stroke="#21262d" stroke-width="1"/>'
-            f'<text x="{pad_left - 5}" y="{y + 3:.1f}" fill="#6e7681" font-size="9" '
-            f'text-anchor="end" font-family="monospace">{y_max * fraction:.1e}</text>'
-            f'<text x="{x:.1f}" y="{height - 5}" fill="#6e7681" font-size="9" '
-            f'text-anchor="middle" font-family="monospace">{x_max * fraction:.1f}</text>'
-        )
-
-    for index, (name, tic) in enumerate(series):
-        colour = SERIES_COLORS[index % len(SERIES_COLORS)]
-        minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
-        xs = pad_left + minutes / x_max * plot_width
-        for values, dash in (
-            (np.asarray(tic.raw_tic_per_frame, dtype=float), ' stroke-dasharray="1 3"'),
-            (np.asarray(tic.tic_below_line_per_frame, dtype=float), ""),
-            (np.asarray(tic.tic_above_line_per_frame, dtype=float), ' stroke-dasharray="4 2"'),
-        ):
-            ys = pad_top + plot_height - values / y_max * plot_height
-            points = " ".join(f"{x:.1f},{y:.1f}" for x, y in zip(xs, ys))
-            parts.append(
-                f'<polyline fill="none" stroke="{colour}" stroke-width="1"{dash} points="{points}"/>'
-            )
-        parts.append(
-            f'<text x="{width - pad_right}" y="{pad_top + 10 + index * 12}" fill="{colour}" '
-            f'font-size="9" text-anchor="end" font-family="monospace">{name}</text>'
-        )
-
-    parts.append(
-        f'<text x="{pad_left}" y="{pad_top + 10}" fill="#6e7681" font-size="9" '
-        f'font-family="monospace">solid = below line (QQ) · dashed = above line (Q)</text>'
-    )
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
-        f'width="100%" preserveAspectRatio="xMidYMid meet">{"".join(parts)}</svg>'
-    )
-
-
-# Shipped with the project rather than assumed present, so the raster plots
-# look the same on a machine without the system font packages.
-_FONT_PATHS = (
-    HERE / "fonts" / "DejaVuSansMono.ttf",
-    Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"),
-)
-
-
-def _font(size: int):
-    for path in _FONT_PATHS:
-        try:
-            return ImageFont.truetype(str(path), size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
-
-
-def _dashed(draw: "ImageDraw.ImageDraw", points: list[tuple[float, float]],
-            colour: str, width: int, pattern: tuple[int, int] | None) -> None:
-    """Pillow draws solid lines only, and the combined plot needs the three
-    roles told apart when colour already means which dataset."""
-    if pattern is None:
-        draw.line(points, fill=colour, width=width)
-        return
-    on, off = pattern
-    carried, drawing = 0.0, True
-    for (x1, y1), (x2, y2) in zip(points, points[1:]):
-        length = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
-        if length == 0:
-            continue
-        position = 0.0
-        while position < length:
-            span = (on if drawing else off) - carried
-            step = min(span, length - position)
-            if drawing:
-                start = (x1 + (x2 - x1) * position / length, y1 + (y2 - y1) * position / length)
-                end_at = position + step
-                end = (x1 + (x2 - x1) * end_at / length, y1 + (y2 - y1) * end_at / length)
-                draw.line([start, end], fill=colour, width=width)
-            position += step
-            carried += step
-            if carried >= (on if drawing else off):
-                drawing, carried = not drawing, 0.0
-
-
-def _plot_png(
-    series: list[tuple],
-    x_max: float,
-    y_max: float,
-    width: int,
-    height: int,
-    scale: int = 2,
-    caption: str = "retention time (min)",
-) -> bytes:
-    """Draw the same chart the SVG shows, straight into pixels.
-
-    Nothing here can render SVG (and ImageMagick quietly drops polylines), so
-    the raster copies are drawn from the numbers rather than converted.
-    """
-    w, h = width * scale, height * scale
-    pad_left, pad_bottom, pad_top, pad_right = 62 * scale, 30 * scale, 10 * scale, 10 * scale
-    plot_w, plot_h = w - pad_left - pad_right, h - pad_top - pad_bottom
-    image = Image.new("RGB", (w, h), "#0d1117")
-    draw = ImageDraw.Draw(image)
-    font = _font(9 * scale)
-
-    for fraction in (0, 0.25, 0.5, 0.75, 1.0):
-        y = pad_top + plot_h - fraction * plot_h
-        x = pad_left + fraction * plot_w
-        draw.line([(pad_left, y), (w - pad_right, y)], fill="#21262d")
-        draw.text((pad_left - 5 * scale, y), f"{y_max * fraction:.1e}",
-                  fill="#6e7681", font=font, anchor="rm")
-        anchor = "lt" if fraction == 0 else "rt" if fraction == 1 else "mt"
-        draw.text((x, h - 20 * scale), f"{x_max * fraction:.1f}",
-                  fill="#6e7681", font=font, anchor=anchor)
-
-    for index, entry in enumerate(series):
-        label, minutes, values, colour = entry[:4]
-        pattern = entry[4] if len(entry) > 4 else None
-        xs = pad_left + minutes / (x_max or 1.0) * plot_w
-        ys = pad_top + plot_h - values / (y_max or 1.0) * plot_h
-        _dashed(draw, list(zip(xs.tolist(), ys.tolist())), colour, scale,
-                None if pattern is None else (pattern[0] * scale, pattern[1] * scale))
-        draw.text((w - pad_right, pad_top + index * 12 * scale), label,
-                  fill=colour, font=font, anchor="rt")
-
-    draw.text((pad_left, h - 2 * scale), caption, fill="#6e7681", font=font, anchor="lb")
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def chromatogram_png(tic: charge_regions.LineTicResult) -> bytes:
-    minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
-    below = np.asarray(tic.tic_below_line_per_frame, dtype=float)
-    above = np.asarray(tic.tic_above_line_per_frame, dtype=float)
-    raw = np.asarray(tic.raw_tic_per_frame, dtype=float)
-    return _plot_png(
-        [("raw TIC", minutes, raw, "#8b949e"),
-         ("below line (QQ)", minutes, below, "#58a6ff"),
-         ("above line (Q)", minutes, above, "#ffb86c")],
-        float(minutes.max(initial=0.0)),
-        float(max(raw.max(initial=0.0), below.max(initial=0.0), above.max(initial=0.0))),
-        760, 170,
-    )
-
-
-def combined_chromatogram_png(
-    series: list[tuple[str, charge_regions.LineTicResult]],
-) -> bytes:
-    drawn, x_max, y_max = [], 0.0, 0.0
-    for index, (name, tic) in enumerate(series):
-        colour = SERIES_COLORS[index % len(SERIES_COLORS)]
-        minutes = np.asarray(tic.retention_times_seconds, dtype=float) / 60.0
-        below = np.asarray(tic.tic_below_line_per_frame, dtype=float)
-        above = np.asarray(tic.tic_above_line_per_frame, dtype=float)
-        raw = np.asarray(tic.raw_tic_per_frame, dtype=float)
-        x_max = max(x_max, float(minutes.max(initial=0.0)))
-        y_max = max(y_max, float(raw.max(initial=0.0)),
-                    float(below.max(initial=0.0)), float(above.max(initial=0.0)))
-        drawn.append((name, minutes, raw, colour, (1, 3)))      # dotted: raw
-        drawn.append(("", minutes, below, colour, None))        # solid: below
-        drawn.append(("", minutes, above, colour, (4, 2)))      # dashed: above
-    return _plot_png(
-        drawn, x_max, y_max, 1100, 340,
-        caption="retention time (min) · dotted = raw TIC · solid = below line (QQ) · "
-                "dashed = above line (Q)",
-    )
-
-
 def write_outputs(job: Job, fit_job: Job | None, directory: Path) -> list[str]:
     """Write the run into the folder the user chose. One run is one file, so
     it goes straight in: a directory holding a single file is a level to click
@@ -654,6 +435,7 @@ def api_root() -> dict:
         "idle_warning_minutes": SESSION["idle_warning_minutes"],
         "max_sessions": int(SESSION["max_sessions"]),
         "label": UI_LABEL,
+        "injection": injection_settings(INJECTION),
     }
 
 
@@ -764,7 +546,8 @@ def api_tic(payload: dict) -> dict:
     datasets = [safe_path(p) for p in payload["datasets"]]
     line = fit_job.fit.line_data["line"]
     directory = save_path(payload["save_dir"]) if payload.get("save_dir") else None
-    job = Job(kind="tic", settings=fit_job.settings)
+    job = Job(kind="tic", settings=fit_job.settings,
+              injection=injection_settings(payload.get("injection") or INJECTION))
     job.fit = fit_job.fit          # the workbook embeds the separator picture
     job.order = [str(p) for p in datasets]
     job_id = uuid.uuid4().hex
@@ -813,7 +596,12 @@ def tic_rows(job: Job) -> list[dict]:
         for path, result in job.tics.items()
         if isinstance(result, charge_regions.LineTicResult)
     }
-    helas = [p for p in finished if dataset_metadata(Path(p))["hela"]]
+    # The QC type is a substring of the description, exactly as the
+    # Lademengenanpassung sheet's AVERAGEIF matched it.
+    injection = injection_settings(job.injection)
+    needle = injection["qc_type"].lower()
+    helas = [p for p in finished
+             if needle in (dataset_metadata(Path(p))["description"] or "").lower()]
     below_mean = float(np.mean([finished[p].tic_below_line for p in helas])) if helas else None
     above_mean = float(np.mean([finished[p].tic_above_line for p in helas])) if helas else None
 
@@ -827,6 +615,7 @@ def tic_rows(job: Job) -> list[dict]:
             "description": meta["description"] or "unavailable",
             "gradient": meta["gradient"],
             "volume": meta["volume"],
+            "volume_ul": meta["volume_ul"],
             "hela": meta["hela"],
         }
         if isinstance(result, charge_regions.LineTicResult):
@@ -834,6 +623,15 @@ def tic_rows(job: Job) -> list[dict]:
             row["q"] = int(result.tic_above_line)
             row["qq_rel"] = result.tic_below_line / below_mean if below_mean else None
             row["q_rel"] = result.tic_above_line / above_mean if above_mean else None
+            # What the pre-tickyticker sheet was for: how much to inject next
+            # time so this sample lands on the target amount on column.
+            row["mm_volume"] = (
+                round(below_mean / result.tic_below_line
+                      * (injection["target_amount_ng"] / injection["qc_amount_ng"])
+                      * meta["volume_ul"], 2)
+                if below_mean and result.tic_below_line and meta["volume_ul"]
+                else None
+            )
         elif result is not None:
             row["error"] = str(result)
         rows.append(row)
@@ -846,32 +644,6 @@ def api_charge_plot(job_id: str) -> Response:
     if job is None or job.fit is None:
         raise HTTPException(404, "no such fit")
     return Response(charge_map_png(job.fit), media_type="image/png")
-
-
-@app.get("/api/plot/chromatogram/{job_id}.svg")
-def api_chromatogram(job_id: str, dataset: str) -> Response:
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "no such job")
-    result = job.tics.get(str(safe_path(dataset)))
-    if not isinstance(result, charge_regions.LineTicResult):
-        raise HTTPException(404, "no chromatogram for that dataset")
-    return Response(chromatogram_svg(result), media_type="image/svg+xml")
-
-
-@app.get("/api/plot/chromatograms/{job_id}.svg")
-def api_combined_chromatogram(job_id: str) -> Response:
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "no such job")
-    series = [
-        (Path(path).name, result)
-        for path, result in ((p, job.tics.get(p)) for p in job.order)
-        if isinstance(result, charge_regions.LineTicResult)
-    ]
-    if not series:
-        raise HTTPException(404, "nothing calculated yet")
-    return Response(combined_chromatogram_svg(series), media_type="image/svg+xml")
 
 
 def _fill(sheet, header: list[str], rows: list[list], formats: dict[int, str]) -> None:
@@ -895,16 +667,6 @@ def _fill(sheet, header: list[str], rows: list[list], formats: dict[int, str]) -
     sheet.freeze_panes = "A2"
 
 
-def _workbook(sheet_name: str, header: list[str], rows: list[list],
-              formats: dict[int, str]) -> bytes:
-    book = Workbook()
-    book.active.title = sheet_name
-    _fill(book.active, header, rows, formats)
-    buffer = io.BytesIO()
-    book.save(buffer)
-    return buffer.getvalue()
-
-
 def _trace(sheet, x_column: int, y_column: int, first: int, last: int, label: str) -> Series:
     """One line on a chart, read straight out of the data sheet."""
     values = Reference(sheet, min_col=y_column, min_row=first, max_row=last)
@@ -913,6 +675,13 @@ def _trace(sheet, x_column: int, y_column: int, first: int, last: int, label: st
     series.marker.symbol = "none"
     series.smooth = False
     return series
+
+
+def _curve_label(name: str, description: str, limit: int = 64) -> str:
+    """What a chart calls a dataset: the file name and what it is. A legend of
+    bare file names says nothing about which sample is which."""
+    text = f"{name} — {description}".strip(" —")
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def _chart(title: str, width: int = 30, height: int = 9) -> ScatterChart:
@@ -935,7 +704,32 @@ def _chart(title: str, width: int = 30, height: int = 9) -> ScatterChart:
     return chart
 
 
-PLOT_STRIDE_DEFAULT = 3
+# The Lademengenanpassung template's inputs: which runs are the QC, how much QC
+# the pre-measurement put on column, and how much the main measurement should.
+# The terminal app had the last two under [injection]; these are the same.
+QC_TYPE_DEFAULT = "HeLa"
+QC_AMOUNT_NG_DEFAULT = 100.0
+MM_TARGET_NG_DEFAULT = 200.0
+
+
+def injection_settings(raw: dict | None) -> dict:
+    """What the page sent, made safe. A typo in an amount must not fail a batch
+    that took ten minutes to compute, so anything unusable falls back to the
+    default and the sheet shows what was used."""
+    raw = raw or {}
+
+    def amount(key: str, default: float) -> float:
+        try:
+            value = float(raw.get(key, default))
+        except (TypeError, ValueError):
+            return default
+        return value if np.isfinite(value) and value > 0 else default
+
+    return {
+        "qc_type": str(raw.get("qc_type") or QC_TYPE_DEFAULT).strip() or QC_TYPE_DEFAULT,
+        "qc_amount_ng": amount("qc_amount_ng", QC_AMOUNT_NG_DEFAULT),
+        "target_amount_ng": amount("target_amount_ng", MM_TARGET_NG_DEFAULT),
+    }
 
 
 def table_xlsx(job: Job) -> bytes:
@@ -946,37 +740,77 @@ def table_xlsx(job: Job) -> bytes:
     book = Workbook()
     summary = book.active
     summary.title = "selected"
+    injection = injection_settings(job.injection)
 
-    header = ["dataset", "description", "gradient", "volume",
+    # The volume goes in as a number, not "0.5 µl": the injection volume
+    # column divides by it, and the unit belongs in the header anyway.
+    header = ["dataset", "description", "gradient", "volume (µl)",
               "QQ", "QQ / QQ-HeLa", "Q", "Q / Q-HeLa"]
-    rows = [[row["name"], row["description"], row["gradient"], row["volume"],
+    rows = [[row["name"], row["description"], row["gradient"], row["volume_ul"],
              row.get("qq"), row.get("qq_rel"), row.get("q"), row.get("q_rel")]
             for row in tic_rows(job)]
-    _fill(summary, header, rows, {5: "#,##0", 6: "0.00%", 7: "#,##0", 8: "0.00%"})
+    _fill(summary, header, rows,
+          {4: "0.###", 5: "#,##0", 6: "0.00%", 7: "#,##0", 8: "0.00%"})
 
-    # Every frame is kept. The charts read a thinned copy of it, because a
-    # run of several thousand frames makes Excel crawl, and the curve looks
-    # the same either way. How thinned is a cell someone can change.
+    # The knobs under the table. Yellow with blue text is the convention the
+    # Lademengenanpassung template used for "fill this in"; grey italic to the
+    # right says what it does, so the sheet explains itself away from the app.
     control = len(rows) + 3
-    summary.cell(row=control, column=1, value="plot every Nth point").font = Font(
-        name="Arial", bold=True)
-    knob = summary.cell(row=control, column=2, value=PLOT_STRIDE_DEFAULT)
-    knob.font = Font(name="Arial", color="0000FF")      # an input, not a result
-    knob.fill = PatternFill("solid", fgColor="FFFF00")
-    knob.number_format = "0"
-    summary.cell(
-        row=control, column=3,
-        value="1 draws every frame. The charts redraw when this changes; "
-              "no data is lost either way - every frame stays on the 'raw tics' sheet.",
-    ).font = Font(name="Arial", italic=True, color="808080")
-    book.defined_names.add(
-        DefinedName("plot_stride", attr_text=f"selected!$B${control}"))
+
+    def knob(offset: int, label: str, value, number_format: str, note: str,
+             name: str, computed: bool = False) -> None:
+        where = control + offset
+        summary.cell(row=where, column=1, value=label).font = Font(
+            name="Arial", bold=True)
+        cell = summary.cell(row=where, column=2, value=value)
+        cell.font = Font(name="Arial", color="000000" if computed else "0000FF")
+        if not computed:                       # an input, not a result
+            cell.fill = PatternFill("solid", fgColor="FFFF00")
+        cell.number_format = number_format
+        summary.cell(row=where, column=3, value=note).font = Font(
+            name="Arial", italic=True, color="808080")
+        book.defined_names.add(DefinedName(name, attr_text=f"selected!$B${where}"))
+
+    last = max(2, len(rows) + 1)
+    knob(0, "QC type (normalise to)", injection["qc_type"], "@",
+         "the word that marks a QC run in the description - HeLa for cell or "
+         "tissue lysates, PlasmaPool for raw plasma",
+         "qc_type")
+    knob(1, "QC amount on column (ng)", injection["qc_amount_ng"], "0.##",
+         "how much QC the pre-measurement runs of this batch put on column",
+         "qc_amount_ng")
+    knob(2, "target amount on column (ng)", injection["target_amount_ng"], "0.##",
+         "what the main measurement should put on column - change it and every "
+         "MM Inj. V follows",
+         "target_amount_ng")
+    knob(3, "QC average QQ",
+         f'=IFERROR(AVERAGEIF($B$2:$B${last},"*"&qc_type&"*",$E$2:$E${last}),"")',
+         "#,##0",
+         "averaged over the rows whose description contains the QC type, the "
+         "same test the app makes", "qc_average_qq", computed=True)
+
+    # The column the Lademengenanpassung sheet existed to produce: the volume
+    # to inject next time so this sample lands on the target amount on column.
+    # QC average over this sample, scaled by how much more is wanted than the
+    # QC carried, times the volume this run was actually injected at - which is
+    # where the per-run injection volume earns its place in the table.
+    title = summary.cell(row=1, column=9, value="MM Inj. V (µl)")
+    title.font = Font(name="Arial", bold=True)
+    title.alignment = Alignment(horizontal="left")
+    for index in range(2, len(rows) + 2):
+        cell = summary.cell(
+            row=index, column=9,
+            value=f"=IFERROR(ROUND(qc_average_qq/E{index}"
+                  f"*(target_amount_ng/qc_amount_ng)*D{index},2),\"\")")
+        cell.font = Font(name="Arial")
+        cell.number_format = "0.00"
+    summary.column_dimensions["I"].width = len("MM Inj. V (µl)") + 3
 
     data = book.create_sheet("raw tics")
     raw_header = ["dataset", "description", "frame_id", "retention_time_min",
                   "tic_below_line", "tic_above_line", "raw_tic"]
     raw_rows: list[list] = []
-    spans: list[tuple[str, int, int]] = []
+    spans: list[tuple[str, str, int, int]] = []
     for path in job.order:
         result = job.tics.get(path)
         if not isinstance(result, charge_regions.LineTicResult):
@@ -992,31 +826,12 @@ def table_xlsx(job: Job) -> bytes:
                              round(float(seconds) / 60.0, 4),
                              int(below), int(above), int(raw)])
         if len(raw_rows) + 1 >= first:
-            spans.append((meta["name"], first, len(raw_rows) + 1))
+            spans.append((meta["name"], meta["description"] or "unavailable",
+                          first, len(raw_rows) + 1))
     _fill(data, raw_header, raw_rows,
           {4: "0.000", 5: "#,##0", 6: "#,##0", 7: "#,##0"})
 
-    # The thinned copies the charts actually read. NA() is what makes Excel
-    # leave a point out and carry the line straight through the gap; a blank
-    # or a zero would put a notch in the curve instead.
-    plotted = {8: ("below line, plotted", "E"),
-               9: ("above line, plotted", "F"),
-               10: ("raw TIC, plotted", "G")}
-    for column, (title, source) in plotted.items():
-        letter = get_column_letter(column)
-        cell = data.cell(row=1, column=column, value=title)
-        cell.font = Font(name="Arial", bold=True)
-        cell.alignment = Alignment(horizontal="left")
-        for row in range(2, len(raw_rows) + 2):
-            formula = data.cell(
-                row=row, column=column,
-                value=f"=IF(MOD(ROW()-2,MAX(1,plot_stride))=0,{source}{row},NA())",
-            )
-            formula.font = Font(name="Arial")
-            formula.number_format = "#,##0"
-        data.column_dimensions[letter].width = len(title) + 3
-
-    anchor = control + 2
+    anchor = control + 4
     # The separator is a picture. It was tried as a scatter chart, a series
     # per charge, and it read worse: flat markers lose the shading that says
     # how much signal is in a cell, and 2,500 squares do not look like a map.
@@ -1030,17 +845,22 @@ def table_xlsx(job: Job) -> bytes:
         summary.add_image(picture, f"A{anchor + 1}")
         anchor += 2 + int(picture.height / 20) + 1
 
+    # Columns 7, 5 and 6 are the raw TIC and its two parts, read whole: every
+    # frame is drawn. A legend entry or a title is the only place the sample
+    # description appears on a chart, so both carry it - a filename alone does
+    # not say which sample a curve belongs to.
     if len(spans) > 1:
         combined = _chart("raw TIC, every dataset on one scale")
-        for name, first, last in spans:
-            combined.series.append(_trace(data, 4, 10, first, last, name))
+        for name, description, first, last in spans:
+            combined.series.append(
+                _trace(data, 4, 7, first, last, _curve_label(name, description)))
         summary.add_chart(combined, f"A{anchor}")
         anchor += 19
-    for name, first, last in spans:
-        chart = _chart(f"{name} — raw TIC and its split")
-        chart.series.append(_trace(data, 4, 10, first, last, "raw TIC"))
-        chart.series.append(_trace(data, 4, 8, first, last, "below line (QQ)"))
-        chart.series.append(_trace(data, 4, 9, first, last, "above line (Q)"))
+    for name, description, first, last in spans:
+        chart = _chart(f"{_curve_label(name, description)} — raw TIC and its split")
+        chart.series.append(_trace(data, 4, 7, first, last, "raw TIC"))
+        chart.series.append(_trace(data, 4, 5, first, last, "below line (QQ)"))
+        chart.series.append(_trace(data, 4, 6, first, last, "above line (Q)"))
         summary.add_chart(chart, f"A{anchor}")
         anchor += 19
 
@@ -1079,7 +899,7 @@ def load_config(path: Path) -> dict:
 
 
 def main() -> None:
-    global ROOT, SAVE_ROOT, SESSION, UI_LABEL
+    global ROOT, SAVE_ROOT, SESSION, UI_LABEL, INJECTION
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("working_directory", nargs="?", type=Path,
                         help="the .d store to browse (overrides paths.data)")
@@ -1100,6 +920,7 @@ def main() -> None:
         "max_sessions": int(session.get("max_sessions", 3)),
     }
     UI_LABEL = str(config.get("ui", {}).get("label", ""))
+    INJECTION = injection_settings(config.get("injection", {}))
     data = args.working_directory or Path(paths.get("data", "/mnt/ms/RAW"))
     results = args.results or Path(paths.get("results", "~/tickytickerresults"))
     ROOT = data.expanduser().resolve(strict=True)
@@ -1111,6 +932,9 @@ def main() -> None:
 
     print(f"reading  {ROOT}")
     print(f"writing  {SAVE_ROOT}")
+    print(f"QC       {INJECTION['qc_type']}, "
+          f"{INJECTION['qc_amount_ng']:g} ng on column, "
+          f"target {INJECTION['target_amount_ng']:g} ng")
     print(f"idle     {SESSION['idle_timeout_minutes']:g} min "
           f"(warning {SESSION['idle_warning_minutes']:g} min before), "
           f"{SESSION['max_sessions']} sessions at once")
