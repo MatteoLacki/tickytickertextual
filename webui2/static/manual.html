@@ -141,6 +141,27 @@
     the boundary between 1+ ions and multiply-charged ones in mobility–m/z space. It then applies that boundary to
     every dataset in the batch, giving a total ion current below the line (<b>QQ</b>) and above it (<b>Q</b>), each
     also as a percentage of the HeLa reference.</p>
+    <p>What comes out is <b>one Excel file</b>, <code>analysis.xlsx</code> — downloaded with
+    <span class="btn">e export analysis.xlsx</span>, and written into the folder you chose, stamped with the time
+    the run finished, if you chose one. There are no other output files: no TSVs, no loose pictures. It holds, in
+    this order on its <b>selected</b> sheet:</p>
+    <div class="wrap"><table>
+      <tr><td>the table</td><td>a row per dataset — description, gradient, injection volume, <b>QQ</b> and
+      <b>Q</b> with their percentages of the QC, and <b>MM Inj. V (µl)</b>, the volume to inject next time so
+      the sample lands on the target amount on column</td></tr>
+      <tr><td>the inputs</td><td>yellow cells under the table — QC type, QC amount on column, target amount on
+      column — and the QC average they produce. They are live: retarget 200&nbsp;ng to 350 and every
+      <b>MM Inj. V</b> recomputes in Excel, with nothing re-run here</td></tr>
+      <tr><td>the separator</td><td>the fitted charge map, as a picture</td></tr>
+      <tr><td>the chromatograms</td><td>real Excel charts, one per dataset plus a shared-scale one, drawn from
+      every frame — so they zoom, restyle and follow any edit to the numbers</td></tr>
+    </table></div>
+    <p>A second sheet, <b>raw tics</b>, carries the per-frame numbers the charts read: retention time, the raw TIC,
+    and the two parts the separator cuts it into.</p>
+    <p class="note">Between them the table and those yellow cells are what the
+    <span class="mono">Lademengenanpassung</span> spreadsheet used to be filled in by hand to produce — with the
+    TIC integrated over the whole gradient rather than read off a chromatogram at one retention time, and divided by
+    each run’s own injection volume rather than one assumed for the batch.</p>
     <p class="note">The raw store is only ever read. Results are written to a separate tree, never next to the data —
     see <a href="#where">Where results go</a>.</p>
 
