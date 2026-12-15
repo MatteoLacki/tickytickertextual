@@ -170,7 +170,7 @@
     <p>Whatever you choose is shown in the title bar — <span class="mono">saving to …</span> in green, or an amber
     <span class="mono">not saving · downloads only</span>. Click it at any time to change your mind. A folder the
     server cannot write to says so and refuses to be chosen.</p>
-    <p class="note">Decline and nothing is written to disk; the export buttons still give you everything.</p>
+    <p class="note">Decline and nothing is written to disk; the export button still gives you everything.</p>
 
     <h2 id="browse"><span class="no">03</span> Browse &amp; select</h2>
     <p>The top of the window is a tree view in the style of yazi or ranger: <b>parent</b> one level up,
@@ -193,7 +193,8 @@
     <code>gutamine_raw/RAW/G2105/</code> before any <code>.d</code> entries appear. Navigation cannot leave the
     configured root.</p>
     <p><kbd>Space</kbd> adds the highlighted dataset to <b>:selected:</b> and moves down. Any dataset whose
-    description mentions HeLa is flagged automatically as a normalization reference and shown in blue; the first one
+    description mentions the QC type — HeLa by default, see <a href="#config">Configuration</a> — is flagged
+    automatically as a normalization reference and shown in blue; the first one
     you add becomes the fitting reference, marked <span class="mono">★</span>.</p>
     <div class="callout">Dataset metadata is read only when you need it — when the cursor lands on a row, or when you
     select it. Opening a folder of fifty datasets reads none of them, so it is instant. Columns show
@@ -208,8 +209,8 @@
     <div class="wrap"><table>
       <caption>inside :selected:</caption>
       <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>move through the batch</td></tr>
-      <tr><td><kbd>Space</kbd></td><td>mark or unmark as HeLa, when the description got it wrong</td></tr>
-      <tr><td><kbd>Enter</kbd></td><td>make this HeLa the fitting reference (<span class="mono">★</span>)</td></tr>
+      <tr><td><kbd>Space</kbd></td><td>mark or unmark as the QC, when the description got it wrong</td></tr>
+      <tr><td><kbd>Enter</kbd></td><td>make this QC run the fitting reference (<span class="mono">★</span>)</td></tr>
       <tr><td><kbd>x</kbd> <kbd>Del</kbd></td><td>take the row out of the batch</td></tr>
     </table></div>
     <p class="note">Changing the batch clears results computed for the old one, so the numbers on screen always belong
@@ -234,6 +235,10 @@
     <p><span class="btn primary">a accept and split TICs</span> applies the accepted line to every dataset in the
     batch. Each row fills in as it finishes: raw <b>QQ</b> and <b>Q</b> counts, each as a percentage of the mean of
     the HeLa references, so a run at 122% carried more signal than the QC did.</p>
+    <p class="note">The three inputs behind that column — <b>QC type</b>, <b>QC amount on column (ng)</b> and
+    <b>target amount on column (ng)</b> — are in <span class="btn">s settings</span>, under the rule, as well as
+    in the workbook. Change them there before splitting the TICs and the table on screen uses them; change them in
+    the sheet afterwards and the volumes recompute in Excel.</p>
     <p>The last column, <b>MM Inj. V (µl)</b>, is the answer the
     <span class="mono">Lademengenanpassung</span> spreadsheet used to be filled in by hand to get: the volume to
     inject in the main measurement so this sample puts the target amount on column. It is
@@ -303,7 +308,7 @@
     </table></div>
     <div class="wrap"><table>
       <caption>anywhere</caption>
-      <tr><td><kbd>s</kbd></td><td>settings — m/z and RT windows, minimum intensity, frame stride, and the injection inputs: QC type and the two amounts on column</td></tr>
+      <tr><td><kbd>s</kbd></td><td>settings — two halves: the analysis (m/z and RT windows, minimum intensity, frame stride) and the injection inputs below the rule (QC type, QC amount on column, target amount on column). Appears once you have picked a dataset, since there is nothing to apply it to before that</td></tr>
       <tr><td><kbd>f</kbd></td><td>estimate the charge split</td></tr>
       <tr><td><kbd>a</kbd> / <kbd>d</kbd></td><td>accept the fit and split TICs / discard it</td></tr>
       <tr><td><kbd>e</kbd></td><td>export the run as <code>analysis.xlsx</code></td></tr>
@@ -323,7 +328,16 @@ idle_warning_minutes = 5
 max_sessions         = 3
 
 [ui]
-label = "ON TRUENAS IN TickyTickerLXC"      <span class="ghost"># shown in the title bar</span></div>
+label = "ON TRUENAS IN TickyTickerLXC"      <span class="ghost"># shown in the title bar</span>
+
+[injection]
+qc_type          = "HeLa"   <span class="ghost"># PlasmaPool for raw plasma</span>
+qc_amount_ng     = 100.0    <span class="ghost"># QC on column in the pre-measurement</span>
+target_amount_ng = 200.0    <span class="ghost"># what the main measurement should put there</span></div>
+    <p class="note">The <code>[injection]</code> three are where <b>MM Inj. V</b> starts. They are the defaults the
+    settings dialog opens with, and the values written into the workbook’s yellow cells — so the config sets
+    the house standard, the dialog changes it for one batch, and the sheet changes it after the fact. They are the
+    same three the terminal app kept under <code>[injection]</code>.</p>
     <p class="note">The server refuses to start if the results tree would contain the data store, and refuses at
     request time to write anywhere outside the results root.</p>
     <p>Start it with <code class="mono">make testserve</code> (<code>WEBUI2_PORT</code> moves the port).</p>
@@ -332,7 +346,7 @@ label = "ON TRUENAS IN TickyTickerLXC"      <span class="ghost"># shown in the t
     <div class="wrap"><table>
       <tr><td><i>all sessions are in use</i></td><td>Every seat is taken. A seat frees about ninety seconds after a
         tab stops checking in, so a closed browser clears quickly.</td></tr>
-      <tr><td><i>the fit button is missing</i></td><td>No HeLa among the selected datasets. Mark one with
+      <tr><td><i>the fit button is missing</i></td><td>No QC run among the selected datasets — nothing whose description contains the QC type. Mark one with
         <kbd>Space</kbd> inside <b>:selected:</b>.</td></tr>
       <tr><td><i>this folder is not writable</i></td><td>Pick another, or make one with <kbd>n</kbd>. The results root
         is set in the config.</td></tr>
