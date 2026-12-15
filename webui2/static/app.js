@@ -28,6 +28,7 @@ const state = {
   fitInfo: null,
   saveDir: null,          // where the user said to write, the parent of each run
   savedFile: null,        // the file the last run actually wrote
+  armNew: false,          // "new analysis" asked once and waiting to be sure
   lastActivity: Date.now(),
   expired: false,
   session: null,
@@ -81,6 +82,10 @@ function actions() {
     list.push(
       { key: "e", label: "export analysis.xlsx", run: exportTable },
     );
+  if (state.picked.length || state.ticRows.length)
+    list.push({ key: "N",
+                label: state.armNew ? "confirm: discard this batch" : "new analysis",
+                run: newAnalysis });
   return list;
 }
 
@@ -88,7 +93,7 @@ function actions() {
    longer binds but must still swallow: to Vimium and friends r means reload,
    and a reload in the middle of a batch throws the run away. */
 const CLAIMED_KEYS = new Set([
-  "j", "k", "g", "G", "h", "l", "x", "n", "s", "f", "a", "d", "e", "r", "?",
+  "j", "k", "g", "G", "h", "l", "x", "n", "N", "s", "f", "a", "d", "e", "r", "?",
   " ", "Enter", "Escape", "Backspace", "Delete",
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
 ]);
@@ -640,6 +645,41 @@ async function acceptFit() {
   keyHints();
 }
 
+/* Start over without reloading the page: the picks, the fit and the results
+   go, the folder and the settings stay. The batch is dropped on the server
+   too - that is where the memory is, a run holding every frame of every
+   dataset. Results nobody wrote to a folder take a second press to discard. */
+async function newAnalysis() {
+  if (state.ticRows.length && !state.savedFile && !state.armNew) {
+    state.armNew = true;
+    renderActions();
+    setStatus("this batch was never written to a folder \u2014 press N again to discard it",
+              "error");
+    return;
+  }
+  const jobs = [state.fitJob, state.ticJob].filter(Boolean);
+  if (jobs.length) {
+    try {
+      await api("/api/jobs/release", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobs }),
+      });
+    } catch (error) { /* it goes when the session does, either way */ }
+  }
+  Object.assign(state, {
+    picked: [], reference: null, helaOverride: {}, pickedMeta: {},
+    fitJob: null, fitLine: null, fitInfo: null,
+    ticJob: null, ticRows: [], savedFile: null,
+    selCursor: 0, focusPane: "current", armNew: false,
+  });
+  renderPanes();
+  renderView();
+  renderActions();
+  keyHints();
+  setStatus("new analysis \u2014 the batch is cleared; the folder and settings are kept");
+}
+
 /* One export, one file: the workbook holds the table, the separator, the
    chromatograms as charts and every number behind them, so there is nothing
    left for a second button to offer. */
@@ -733,6 +773,10 @@ document.addEventListener("keydown", async (event) => {
   }
   if (state.busy) return;
   const key = event.key;
+
+  // Any other key cancels an armed "new analysis": a stray keystroke now must
+  // not count as the confirmation for something pressed a minute ago.
+  if (state.armNew && key !== "N") { state.armNew = false; renderActions(); }
 
   // Claim every key we act on, so neither the browser nor a keyboard
   // extension also acts on it - "x" is close-tab in Vimium and friends.

@@ -214,6 +214,10 @@
     </table></div>
     <p class="note">Changing the batch clears results computed for the old one, so the numbers on screen always belong
     to the datasets listed.</p>
+    <p><span class="btn">N new analysis</span> starts over: the picks, the fit and the results go, while the output
+    folder, the settings and your place in the file tree stay. It also drops the batch on the server, which is where
+    the memory of a run actually sits — so it is the right thing to press between batches on a long day, rather
+    than reloading the page. If the results were never written to a folder it asks once before discarding them.</p>
 
     <h2 id="fit"><span class="no">05</span> Fit the separator</h2>
     <p><span class="btn primary">f estimate charge split</span> reads the reference dataset and fits the line. A bar
@@ -259,6 +263,10 @@
     <b>QC average QQ</b> below them shows what the QC rows averaged to, as a live
     <span class="mono">AVERAGEIF</span> over the descriptions — so putting
     <span class="mono">PlasmaPool</span> in the QC type cell re-averages the sheet against plasma runs instead.</p>
+    <p class="note">A chart's title is two lines: the dataset on the first, its description on the second. One long
+    line was being clipped by the plot area. The legend sits under the plot rather than beside it, where a long
+    sample name has the chart's full width — a legend entry cannot itself be split over two lines, that is a
+    limit of what the file format stores for a series name.</p>
     <p>Every chromatogram carries three traces: the <b>raw TIC</b> as measured, and the two parts the separating
     line cuts it into — <b>below the line (QQ)</b> and <b>above it (Q)</b>. The two parts sum to the raw trace, so
     you can see at a glance how much of the signal the split accounts for at any point in the gradient. With more
@@ -299,6 +307,7 @@
       <tr><td><kbd>f</kbd></td><td>estimate the charge split</td></tr>
       <tr><td><kbd>a</kbd> / <kbd>d</kbd></td><td>accept the fit and split TICs / discard it</td></tr>
       <tr><td><kbd>e</kbd></td><td>export the run as <code>analysis.xlsx</code></td></tr>
+      <tr><td><kbd>N</kbd></td><td>new analysis — clear the batch and start over, keeping the folder and settings</td></tr>
       <tr><td><kbd>?</kbd></td><td>this manual, in a new tab</td></tr>
     </table></div>
 

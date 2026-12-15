@@ -28,6 +28,10 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
 from openpyxl.chart import Reference, ScatterChart, Series
+from openpyxl.chart.text import RichText, Text
+from openpyxl.chart.title import Title
+from openpyxl.drawing.text import (CharacterProperties, Paragraph,
+                                   ParagraphProperties, RegularTextRun)
 from openpyxl.drawing.image import Image as SheetImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
@@ -527,6 +531,16 @@ def api_session_end(payload: dict) -> dict:
         return {"ok": True, "active": len(SESSIONS)}
 
 
+@app.post("/api/jobs/release")
+def api_jobs_release(payload: dict) -> dict:
+    """Drop a finished batch without ending the session, so starting a new
+    analysis frees what the old one held. That is where the memory is: a batch
+    keeps every frame of every dataset for the charts and the raw sheet."""
+    dropped = sum(1 for job_id in payload.get("jobs", [])
+                  if JOBS.pop(job_id, None) is not None)
+    return {"dropped": dropped, "held": len(JOBS)}
+
+
 @app.post("/api/fit")
 def api_fit(payload: dict) -> dict:
     dataset = safe_path(payload["dataset"])
@@ -677,16 +691,32 @@ def _trace(sheet, x_column: int, y_column: int, first: int, last: int, label: st
     return series
 
 
-def _curve_label(name: str, description: str, limit: int = 64) -> str:
-    """What a chart calls a dataset: the file name and what it is. A legend of
-    bare file names says nothing about which sample is which."""
-    text = f"{name} — {description}".strip(" —")
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+def _curve_label(name: str, description: str) -> str:
+    """What the legend calls a dataset: the file name and what it is. A legend
+    of bare file names says nothing about which sample is which. Nothing is
+    trimmed - a cut-off name is worse than a wide legend, and the legend sits
+    under the plot where it has the chart's whole width to use."""
+    return f"{name} — {description}".strip(" —")
 
 
-def _chart(title: str, width: int = 30, height: int = 9) -> ScatterChart:
+def _stacked_title(*lines: str) -> Title:
+    """A title on as many lines as it is given. One long line gets clipped by
+    the plot area; a paragraph each for the file name and the description
+    fits, and reads in the order you look for them."""
+    paragraphs = []
+    for index, line in enumerate(lines):
+        if not line:
+            continue
+        style = CharacterProperties(sz=1200 if index == 0 else 1000,
+                                    b=index == 0, i=index > 0)
+        paragraphs.append(Paragraph(pPr=ParagraphProperties(defRPr=style),
+                                    r=[RegularTextRun(t=line, rPr=style)]))
+    return Title(tx=Text(rich=RichText(p=paragraphs)))
+
+
+def _chart(title, width: int = 30, height: int = 9) -> ScatterChart:
     chart = ScatterChart()
-    chart.title = title
+    chart.title = title if isinstance(title, Title) else str(title)
     chart.style = 2
     chart.x_axis.title = "retention time (min)"
     chart.y_axis.title = "TIC"
@@ -700,7 +730,10 @@ def _chart(title: str, width: int = 30, height: int = 9) -> ScatterChart:
     chart.y_axis.title.overlay = False
     if chart.legend is not None:
         chart.legend.overlay = False
-        chart.legend.position = "r"
+        # Under the plot, not beside it: a right-hand legend is a narrow
+        # column, and "M250303_001_... - 2026-111-001 Casari" does not fit in
+        # one. Along the bottom it has the chart's full width.
+        chart.legend.position = "b"
     return chart
 
 
@@ -857,7 +890,7 @@ def table_xlsx(job: Job) -> bytes:
         summary.add_chart(combined, f"A{anchor}")
         anchor += 19
     for name, description, first, last in spans:
-        chart = _chart(f"{_curve_label(name, description)} — raw TIC and its split")
+        chart = _chart(_stacked_title(name, description))
         chart.series.append(_trace(data, 4, 7, first, last, "raw TIC"))
         chart.series.append(_trace(data, 4, 5, first, last, "below line (QQ)"))
         chart.series.append(_trace(data, 4, 6, first, last, "above line (Q)"))

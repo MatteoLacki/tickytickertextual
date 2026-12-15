@@ -187,6 +187,28 @@ def run(url: str, shots: Path, with_fit: bool = False) -> int:
             check("the QC type decides what counts as a QC run",
                   moved == [False, True], f"HeLa={moved[0]}, PlasmaPool={moved[1]}")
 
+            # --- new analysis: clears the batch, keeps the folder -----------
+            labels = page.evaluate("actions().map(a => `${a.key} ${a.label}`)")
+            check("a new-analysis control is offered once something is picked",
+                  any("new analysis" in label for label in labels), "; ".join(labels))
+            before_dir = page.evaluate("state.saveDir")
+            page.evaluate("() => newAnalysis()")
+            page.wait_for_timeout(400)
+            cleared = page.evaluate("""() => ({
+              picked: state.picked.length, rows: state.ticRows.length,
+              dir: state.saveDir, cwd: state.cwd,
+              mz: state.settings.mz_min, lower: document.getElementById('lower').hidden,
+            })""")
+            check("new analysis clears the batch but keeps folder and settings",
+                  cleared["picked"] == 0 and cleared["rows"] == 0
+                  and cleared["dir"] == before_dir and cleared["mz"] == 350
+                  and cleared["lower"] is True,
+                  str(cleared))
+            # Put a dataset back, so the checks after this still have a batch.
+            page.locator("#current-body .row.dataset").first.click()
+            page.keyboard.press(" ")
+            page.wait_for_timeout(500)
+
             # --- and the chromatograms tab must be gone ---------------------
             check("no chromatograms panel is left on the page",
                   page.evaluate("typeof renderChromatograms") == "undefined"
