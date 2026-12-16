@@ -213,6 +213,7 @@ function row(cls, cells) {
       span.style.flex = `0 0 ${cell.ch}ch`;
       span.style.maxWidth = `${cell.ch}ch`;
       if (cell.text) span.title = cell.text;
+      if (cell.title) span.title = cell.title;
     } else if (cell.width) {
       span.style.minWidth = cell.width;
     }
@@ -364,8 +365,15 @@ function renderSelectedInto(body) {
   widths[2] = Math.min(widths[2], 44);   // a very long one must not push the numbers away
   const numeric = (index) => index >= 3;
 
+  // The headers stay short; hovering one says which region it sums.
+  const headerTitles = {
+    "QQ": "QQ: multiply charged (2+, 3+) - TIC below the separator",
+    "QQ / HeLa": "QQ as a share of the HeLa QC average",
+    "Q": "Q: singly charged (1+) - TIC above the separator",
+    "Q / HeLa": "Q as a share of the HeLa QC average",
+  };
   body.appendChild(row("header", columns.map((text, index) => ({
-    text, ch: widths[index], cls: numeric(index) ? "num" : "",
+    text, ch: widths[index], cls: numeric(index) ? "num" : "", title: headerTitles[text],
   }))));
 
   bodyRows.forEach(({ path, hela, cells }, index) => {
@@ -743,7 +751,7 @@ function renderFit(body) {
         </div>
         <div class="legend">
           <span class="c1">■ 1+</span><span class="c2">■ 2+</span><span class="c3">■ 3+</span>
-          <span class="c4">▬ fitted separator</span>
+          <span class="c4">▬ separator: Q above, QQ below</span>
         </div>
       </div>
     </div>`;

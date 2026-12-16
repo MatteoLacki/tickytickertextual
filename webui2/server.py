@@ -317,8 +317,41 @@ def run_tic_job(
 # --------------------------------------------------------------------- figures
 
 
+# The two regions the separator divides the map into. Above it (higher 1/K0 at
+# a given m/z) is where singly charged ions sit, and what Q sums; below it the
+# multiply charged ones, what QQ sums. On a HeLa fit 99.8 % of the 2+ and 3+
+# evidence lies below the line, but so does about a quarter of the 1+: the
+# names say what dominates a region, not that it is pure. The page, the picture, the
+# chart legends and the workbook columns all use these words.
+SINGLY = "singly charged"
+MULTIPLY = "multiply charged"
+# Faint versions of the 1+ blue and 2+ amber, behind the data: they say which
+# region a cell belongs to without competing with the charges drawn on top.
+REGION_TINTS = {"singly": (16, 30, 52), "multiply": (52, 34, 14)}
+LINE_COLOUR = (255, 255, 255)
+
+
+def _region_label(image: Image.Image, text: str, colour: tuple, corner: str) -> None:
+    """Text on a dark box, in a corner of the picture - corners are as deep in
+    their region as the picture goes, and the box keeps it readable over data.
+    Pillow's built-in scalable font: no font file to ship or find."""
+    from PIL import ImageDraw, ImageFont
+
+    font = ImageFont.load_default(size=max(12, image.height // 32))
+    draw = ImageDraw.Draw(image, "RGBA")
+    left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+    pad, margin = 5, 6
+    width, height = right - left + 2 * pad, bottom - top + 2 * pad
+    x = margin if "left" in corner else image.width - margin - width
+    y = margin if "top" in corner else image.height - margin - height
+    draw.rectangle((x, y, x + width, y + height), fill=(0, 0, 0, 190),
+                   outline=colour + (255,))
+    draw.text((x + pad - left, y + pad - top), text, font=font, fill=colour + (255,))
+
+
 def charge_map_png(result: charge_regions.ChargeRegionResult, scale: int = 6) -> bytes:
-    """Dominant charge per m/z x mobility cell, as a real raster image."""
+    """Dominant charge per m/z x mobility cell, as a real raster image, with
+    the fitted separator across it and its two regions tinted and named."""
     intensities = result.intensities
     dominant = np.argmax(intensities, axis=0)
     total = intensities.sum(axis=0)
@@ -336,20 +369,41 @@ def charge_map_png(result: charge_regions.ChargeRegionResult, scale: int = 6) ->
         for channel in range(3):
             rgb[..., channel][mask] = (colour[channel] * weight[mask]).astype(np.uint8)
 
-    # Draw the fitted separator straight into the pixel grid.
     line = result.line_data.get("line", {}) if isinstance(result.line_data, dict) else {}
     intercept, slope = line.get("intercept"), line.get("slope")
+    labels = []
     if intercept is not None and slope is not None:
         mz_centers = (result.mz_edges[:-1] + result.mz_edges[1:]) / 2
-        mobility = intercept + slope * mz_centers
-        edges = result.mobility_edges
-        rows = np.searchsorted(edges, mobility) - 1
+        mobility_centers = (result.mobility_edges[:-1] + result.mobility_edges[1:]) / 2
+        separator = intercept + slope * mz_centers
+        # Rows are mobility (low first), columns m/z. A cell belongs to the
+        # side its centre is on; the tint only lifts cells darker than it.
+        singly = mobility_centers[:, None] > separator[None, :]
+        for side, region in (("singly", singly), ("multiply", ~singly)):
+            rgb[region] = np.maximum(rgb[region], np.array(REGION_TINTS[side], dtype=np.uint8))
+
+        rows = np.searchsorted(result.mobility_edges, separator) - 1
         for column, row in enumerate(rows):
             if 0 <= row < rgb.shape[0]:
-                rgb[row, column] = (255, 255, 255)
+                rgb[row, column] = LINE_COLOUR
+
+        # Label each region in the corner deepest inside it: for a rising
+        # line that is top-left for singly charged and bottom-right for
+        # multiply charged, and the other way round for a falling one.
+        mz_low, mz_high = result.mz_edges[0], result.mz_edges[-1]
+        mobility_top = result.mobility_edges[-1]
+        def height_above(mz: float, mobility: float) -> float:
+            return mobility - (intercept + slope * mz)
+        top_corners = {"top-left": mz_low, "top-right": mz_high}
+        singly_corner = max(top_corners, key=lambda c: height_above(top_corners[c], mobility_top))
+        multiply_corner = {"top-left": "bottom-right", "top-right": "bottom-left"}[singly_corner]
+        labels = [(f"{SINGLY} (1+) · Q", CHARGE_COLORS[1], singly_corner),
+                  (f"{MULTIPLY} (2+, 3+) · QQ", CHARGE_COLORS[2], multiply_corner)]
 
     image = Image.fromarray(np.flipud(rgb), mode="RGB")
     image = image.resize((image.width * scale, image.height * scale), Image.NEAREST)
+    for text, colour, corner in labels:
+        _region_label(image, text, colour, corner)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
@@ -788,6 +842,47 @@ def _setting_value(value):
     return str(value)
 
 
+# The third column of the settings sheet, so it reads without the manual. Keys
+# without a step prefix cover both steps; a prefixed one overrides that.
+SETTING_DESCRIPTIONS = {
+    "exported_at": "when this workbook was written",
+    "reference_dataset": "the run the separator line was fitted on",
+    "isotope_count": "isotope peaks after the monoisotopic one, each strictly weaker than the last, "
+                     "that a peak needs to count as evidence for a charge",
+    "mobility_bins": "number of equal 1/K0 bins in the charge map",
+    "mz_min": "lower end of the m/z window (Th)",
+    "mz_max": "upper end of the m/z window (Th)",
+    "fit.mz_min": "lower end of the m/z window of the charge map (Th)",
+    "fit.mz_max": "upper end of the m/z window of the charge map (Th)",
+    "tic.mz_min": "lower end of the m/z window the TICs are summed over (Th)",
+    "tic.mz_max": "upper end of the m/z window the TICs are summed over (Th)",
+    "mz_bin_width": "width of the charge map's m/z bins (Th)",
+    "fit.min_intensity": "peaks weaker than this do not enter the charge map or count as charge evidence",
+    "tic.min_intensity": "peaks weaker than this are left out of QQ and Q (the raw TIC keeps them)",
+    "border_mz_left": "lower end of the m/z range the separator line is fitted in (Th)",
+    "border_mz_right": "upper end of the m/z range the separator line is fitted in (Th)",
+    "frame_stride": "every n-th MS1 frame is read; 1 reads them all",
+    "rt_min": "retention time from which MS1 frames are read (s)",
+    "rt_max": "retention time up to which MS1 frames are read (s); inf reads to the end of the run",
+    "scans_per_mobility_bin": "scans sampled per 1/K0 bin in the fit; 0 uses every scan",
+    "tic.intercept": "separator line: 1/K0 = intercept + slope * m/z; this is the intercept (Vs/cm2)",
+    "tic.slope": "separator line: 1/K0 = intercept + slope * m/z; this is the slope (Vs/cm2 per Th). "
+                 f"Above it is {SINGLY} (Q), below it {MULTIPLY} (QQ)",
+    "injection.qc_type": "the word in a run's description that marks it as a QC run, to normalise to",
+    "injection.qc_amount_ng": "how much QC the pre-measurement runs put on column (ng)",
+    "injection.target_amount_ng": "how much the main measurement should put on column (ng); "
+                                  "MM Inj. V is computed for this",
+    "software.tickyticker": "version of the analysis package",
+    "software.opentimspy": "version of the timsTOF reader, with its git commit when built from git",
+    "software.numpy": "version of NumPy",
+    "software.webui": "commit of this web app; -dirty means it ran with uncommitted edits",
+}
+
+
+def _describe(key: str) -> str:
+    return SETTING_DESCRIPTIONS.get(key) or SETTING_DESCRIPTIONS.get(key.split(".", 1)[-1], "")
+
+
 def _arguments(function, given: dict, prefix: str) -> list[list]:
     """Every argument the call ran with: what the app passed, and the library
     default for the rest - those decide the result as much as the ones shown
@@ -835,7 +930,7 @@ def _webui_commit() -> str:
 
 def settings_rows(job: Job) -> list[list]:
     """What the run was made with, for whoever has to reproduce it: one
-    key/value pair per row. Keys say which step used the value - fit is the
+    key/value pair per row, and what it means. Keys say which step used the value - fit is the
     separator fitted on the reference run, tic the split applied to each
     dataset - so a value the two share appears under both."""
     settings = dict(job.settings)
@@ -856,7 +951,7 @@ def settings_rows(job: Job) -> list[list]:
         ["software.numpy", _package_version("numpy")],
         ["software.webui", _webui_commit()],
     ]
-    return rows
+    return [[key, value, _describe(key)] for key, value in rows]
 
 
 def table_xlsx(job: Job) -> bytes:
@@ -873,7 +968,7 @@ def table_xlsx(job: Job) -> bytes:
     # The volume goes in as a number, not "0.5 µl": the injection volume
     # column divides by it, and the unit belongs in the header anyway.
     header = ["dataset", "description", "gradient", "volume (µl)",
-              "QQ", "QQ / QQ-HeLa", "Q", "Q / Q-HeLa"]
+              f"QQ ({MULTIPLY})", "QQ / QQ-HeLa", f"Q ({SINGLY})", "Q / Q-HeLa"]
     rows = [[row["name"], row["description"], row["gradient"], row["volume_ul"],
              row.get("qq"), row.get("qq_rel"), row.get("q"), row.get("q_rel")]
             for row in tic_rows(job)]
@@ -936,7 +1031,7 @@ def table_xlsx(job: Job) -> bytes:
 
     data = book.create_sheet("raw tics")
     raw_header = ["dataset", "description", "frame_id", "retention_time_min",
-                  "tic_below_line", "tic_above_line", "raw_tic"]
+                  "tic_multiply_charged", "tic_singly_charged", "raw_tic"]
     raw_rows: list[list] = []
     spans: list[tuple[str, str, int, int]] = []
     for path in job.order:
@@ -966,7 +1061,8 @@ def table_xlsx(job: Job) -> bytes:
     held = []
     if job.fit is not None:
         label = summary.cell(row=anchor, column=1,
-                             value="charge separator — dominant charge per m/z × mobility cell")
+                             value="charge separator — dominant charge per m/z × mobility cell; "
+                                   f"{SINGLY} (Q) above the line, {MULTIPLY} (QQ) below it")
         label.font = Font(name="Arial", bold=True)
         picture = SheetImage(io.BytesIO(charge_map_png(job.fit)))
         held.append(picture)          # openpyxl reads this again at save time
@@ -987,12 +1083,13 @@ def table_xlsx(job: Job) -> bytes:
     for name, description, first, last in spans:
         chart = _chart(_stacked_title(name, description))
         chart.series.append(_trace(data, 4, 7, first, last, "raw TIC"))
-        chart.series.append(_trace(data, 4, 5, first, last, "below line (QQ)"))
-        chart.series.append(_trace(data, 4, 6, first, last, "above line (Q)"))
+        chart.series.append(_trace(data, 4, 5, first, last, f"{MULTIPLY} (QQ)"))
+        chart.series.append(_trace(data, 4, 6, first, last, f"{SINGLY} (Q)"))
         summary.add_chart(chart, f"A{anchor}")
         anchor += 19
 
-    _fill(book.create_sheet("settings"), ["key", "value"], settings_rows(job), {})
+    _fill(book.create_sheet("settings"), ["key", "value", "description"],
+          settings_rows(job), {})
 
     buffer = io.BytesIO()
     book.save(buffer)

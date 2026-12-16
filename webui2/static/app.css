@@ -237,7 +237,7 @@ body.resizing { cursor: inherit; user-select: none; }
   display: block;
 }
 .figure .x-axis { display: flex; justify-content: space-between; color: var(--dim); }
-.figure .legend { display: flex; gap: 1.4em; color: var(--dim); }
+.figure .legend { display: flex; flex-wrap: wrap; gap: 0.2em 1.4em; color: var(--dim); }
 .legend .c1 { color: var(--blue); }
 .legend .c2 { color: var(--amber); }
 .legend .c3 { color: var(--green); }

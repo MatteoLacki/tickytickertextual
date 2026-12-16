@@ -139,8 +139,9 @@
     <h2 id="what">What this is</h2>
     <p>You pick a batch of <code>.d</code> datasets, nominate one HeLa QC run as the reference, and the app fits
     the boundary between 1+ ions and multiply-charged ones in mobility–m/z space. It then applies that boundary to
-    every dataset in the batch, giving a total ion current below the line (<b>QQ</b>) and above it (<b>Q</b>), each
-    also as a percentage of the HeLa reference.</p>
+    every dataset in the batch, giving the total ion current of the <b>multiply charged</b> region (<b>QQ</b>, below
+    the line) and of the <b>singly charged</b> region (<b>Q</b>, above it), each also as a percentage of the HeLa
+    reference.</p>
     <p>What comes out is <b>one Excel file</b>, <code>analysis.xlsx</code> — downloaded with
     <span class="btn">e export analysis.xlsx</span>, and written into the folder you chose, stamped with the time
     the run finished, if you chose one. There are no other output files: no TSVs, no loose pictures. It holds, in
@@ -247,17 +248,22 @@
     <p><span class="btn primary">f estimate charge split</span> reads the reference dataset and fits the line. A bar
     shows progress within the dataset, not merely between datasets, with the frame counts beside it.</p>
     <figure>
-      <img src="/static/manual/charge-separator.png" alt="Dominant charge per m/z and mobility cell, with the fitted separator drawn across it">
+      <img src="/static/manual/charge-separator.png" alt="Dominant charge per m/z and mobility cell, with the fitted separator drawn across it and its two regions tinted and labelled">
       <figcaption>A real fit. Blue is 1+, orange 2+, green 3+, brightness is log intensity, and the white line is the
-      fitted separator — here running exactly along the 1+/2+ boundary. Axes are m/z across and 1/K0 up.</figcaption>
+      fitted separator — here running exactly along the 1+/2+ boundary. Axes are m/z across and 1/K0 up. The line
+      splits the map into two regions, tinted and named in their corners: <b>singly charged</b> above it (higher 1/K0
+      at the same m/z), whose intensity is <b>Q</b>, and <b>multiply charged</b> below it, whose intensity is
+      <b>QQ</b>. The names say what dominates each region, not that it is pure: on a HeLa 200&nbsp;ng run 99.8% of
+      the 2+ and 3+ evidence falls below the line, but so does about a quarter of the 1+ evidence.</figcaption>
     </figure>
     <p>Judge the line against the colours. If it sits on the wrong boundary, <span class="btn">d discard fit</span>,
     adjust the m/z or retention window under <span class="btn">s settings</span>, and fit again.</p>
 
     <h2 id="tic"><span class="no">06</span> Split the TICs</h2>
     <p><span class="btn primary">a accept and split TICs</span> applies the accepted line to every dataset in the
-    batch. Each row fills in as it finishes: the <b>QQ</b> and <b>Q</b> counts — summed intensity below and above
-    the line, over peaks of at least the minimum intensity — each as a percentage of the mean of the HeLa
+    batch. Each row fills in as it finishes: the <b>QQ</b> and <b>Q</b> counts — summed intensity of the multiply
+    charged region (below the line) and of the singly charged one (above it), over peaks of at least the minimum
+    intensity; hover a column header to be reminded which is which — each as a percentage of the mean of the HeLa
     references, so a run at 122% carried more signal than the QC did.</p>
     <p class="note">The three inputs behind that column — <b>QC type</b>, <b>QC amount on column (ng)</b> and
     <b>target amount on column (ng)</b> — are in <span class="btn">s settings</span>, under the rule, as well as
@@ -297,7 +303,7 @@
     sample name has the chart's full width — a legend entry cannot itself be split over two lines, that is a
     limit of what the file format stores for a series name.</p>
     <p>Every chromatogram carries three traces: the <b>raw TIC</b>, and the two parts the separating line cuts the
-    signal into — <b>below the line (QQ)</b> and <b>above it (Q)</b>. All three sum the same m/z window, but they do
+    signal into — <b>multiply charged (QQ)</b>, below the line, and <b>singly charged (Q)</b>, above it. All three sum the same m/z window, but they do
     not count the same peaks: the raw TIC takes every peak in the window, however faint, while QQ and Q only take
     peaks of at least the <b>minimum intensity</b> in <span class="btn">s settings</span> (30 by default).</p>
     <p class="note">So QQ and Q do <i>not</i> add up to the raw trace: the raw curve sits above their sum by the
@@ -320,8 +326,9 @@
     <p>Three sheets:</p>
     <div class="wrap"><table>
       <tr><td><b>selected</b></td><td>the worklist table, the injection volumes computed from it, the inputs they are computed with, the charge separator as a picture, and the chromatograms as charts</td></tr>
-      <tr><td><b>raw tics</b></td><td>one row per MS1 frame, per dataset: retention time, <code>tic_below_line</code> and <code>tic_above_line</code> (peaks of at least the minimum intensity), and <code>raw_tic</code> (every peak in the m/z window, no threshold)</td></tr>
-      <tr><td><b>settings</b></td><td>two columns, <code>key</code> and <code>value</code>: when it was exported and
+      <tr><td><b>raw tics</b></td><td>one row per MS1 frame, per dataset: retention time, <code>tic_multiply_charged</code> (QQ) and <code>tic_singly_charged</code> (Q) (peaks of at least the minimum intensity), and <code>raw_tic</code> (every peak in the m/z window, no threshold)</td></tr>
+      <tr><td><b>settings</b></td><td>three columns, <code>key</code>, <code>value</code> and a short
+      <code>description</code> of it: when it was exported and
       which run the line was fitted on; every argument of the fit (<code>fit.</code>…) and of the split
       (<code>tic.</code>…, including the line’s intercept and slope), with the defaults that <span class="btn">s settings</span>
       does not show; the injection inputs as the app was given them (<code>injection.</code>…; edits to the yellow
