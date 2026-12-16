@@ -156,8 +156,9 @@
       <tr><td>the chromatograms</td><td>real Excel charts, one per dataset plus a shared-scale one, drawn from
       every frame — so they zoom, restyle and follow any edit to the numbers</td></tr>
     </table></div>
-    <p>A second sheet, <b>raw tics</b>, carries the per-frame numbers the charts read: retention time, the raw TIC,
-    and the two parts the separator cuts it into.</p>
+    <p>A second sheet, <b>raw tics</b>, carries the per-frame numbers the charts read: retention time, the raw TIC
+    (every peak in the m/z window), and the two parts the separator cuts the signal into (only peaks of at least the
+    minimum intensity — see <a href="#pictures">the pictures</a> for why they do not add up to the raw TIC).</p>
     <p class="note">Between them the table and those yellow cells are what the
     <span class="mono">Lademengenanpassung</span> spreadsheet used to be filled in by hand to produce — with the
     TIC integrated over the whole gradient rather than read off a chromatogram at one retention time, and divided by
@@ -254,8 +255,9 @@
 
     <h2 id="tic"><span class="no">06</span> Split the TICs</h2>
     <p><span class="btn primary">a accept and split TICs</span> applies the accepted line to every dataset in the
-    batch. Each row fills in as it finishes: raw <b>QQ</b> and <b>Q</b> counts, each as a percentage of the mean of
-    the HeLa references, so a run at 122% carried more signal than the QC did.</p>
+    batch. Each row fills in as it finishes: the <b>QQ</b> and <b>Q</b> counts — summed intensity below and above
+    the line, over peaks of at least the minimum intensity — each as a percentage of the mean of the HeLa
+    references, so a run at 122% carried more signal than the QC did.</p>
     <p class="note">The three inputs behind that column — <b>QC type</b>, <b>QC amount on column (ng)</b> and
     <b>target amount on column (ng)</b> — are in <span class="btn">s settings</span>, under the rule, as well as
     in the workbook. Change them there before splitting the TICs and the table on screen uses them; change them in
@@ -293,9 +295,16 @@
     line was being clipped by the plot area. The legend sits under the plot rather than beside it, where a long
     sample name has the chart's full width — a legend entry cannot itself be split over two lines, that is a
     limit of what the file format stores for a series name.</p>
-    <p>Every chromatogram carries three traces: the <b>raw TIC</b> as measured, and the two parts the separating
-    line cuts it into — <b>below the line (QQ)</b> and <b>above it (Q)</b>. The two parts sum to the raw trace, so
-    you can see at a glance how much of the signal the split accounts for at any point in the gradient. With more
+    <p>Every chromatogram carries three traces: the <b>raw TIC</b>, and the two parts the separating line cuts the
+    signal into — <b>below the line (QQ)</b> and <b>above it (Q)</b>. All three sum the same m/z window, but they do
+    not count the same peaks: the raw TIC takes every peak in the window, however faint, while QQ and Q only take
+    peaks of at least the <b>minimum intensity</b> in <span class="btn">s settings</span> (30 by default).</p>
+    <p class="note">So QQ and Q do <i>not</i> add up to the raw trace: the raw curve sits above their sum by the
+    intensity of the faint peaks the threshold leaves out — about 5% of the raw TIC on a HeLa 200&nbsp;ng run. This
+    is deliberate. The table, its percentages and <b>MM Inj. V</b> are computed from QQ and Q only; the raw TIC is
+    drawn for reference and enters no number in the table. The gap between the raw curve and QQ&nbsp;+&nbsp;Q shows
+    how much of the signal sits in peaks below the threshold.</p>
+    <p>With more
     than one dataset in the batch there is also a shared-scale chart: every raw TIC on one set of axes with a common
     y maximum, so the runs are directly comparable. Retention time runs along the bottom in minutes.</p>
 
@@ -310,7 +319,7 @@
     <p>Two sheets:</p>
     <div class="wrap"><table>
       <tr><td><b>selected</b></td><td>the worklist table, the injection volumes computed from it, the inputs they are computed with, the charge separator as a picture, and the chromatograms as charts</td></tr>
-      <tr><td><b>raw tics</b></td><td>one row per MS1 frame, per dataset: retention time, the raw TIC and its two parts</td></tr>
+      <tr><td><b>raw tics</b></td><td>one row per MS1 frame, per dataset: retention time, <code>tic_below_line</code> and <code>tic_above_line</code> (peaks of at least the minimum intensity), and <code>raw_tic</code> (every peak in the m/z window, no threshold)</td></tr>
     </table></div>
 
     <h2 id="keys"><span class="no">09</span> Keys &amp; buttons</h2>
