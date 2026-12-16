@@ -9,16 +9,20 @@ library the Textual app calls.
 from __future__ import annotations
 
 import argparse
+import inspect
 import io
+import json
 import os
 import re
 import time
 import sqlite3
 import threading
 import tomllib
+import subprocess
 import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from importlib import metadata
 from pathlib import Path
 
 import numpy as np
@@ -220,6 +224,8 @@ class Job:
     injection: dict = field(default_factory=dict)
     progress: float = 0.0
     saved: list[str] = field(default_factory=list)
+    # The dataset the line was fitted on; the workbook's settings sheet names it.
+    reference: str = ""
 
 
 _FRAMES_DONE = re.compile(r"Processed (\d+)/(\d+) MS1 frames")
@@ -545,7 +551,7 @@ def api_jobs_release(payload: dict) -> dict:
 def api_fit(payload: dict) -> dict:
     dataset = safe_path(payload["dataset"])
     settings = payload["settings"]
-    job = Job(kind="fit", settings=settings)
+    job = Job(kind="fit", settings=settings, reference=str(dataset))
     job_id = uuid.uuid4().hex
     JOBS[job_id] = job
     threading.Thread(target=run_fit_job, args=(job, dataset, settings), daemon=True).start()
@@ -563,6 +569,7 @@ def api_tic(payload: dict) -> dict:
     job = Job(kind="tic", settings=fit_job.settings,
               injection=injection_settings(payload.get("injection") or INJECTION))
     job.fit = fit_job.fit          # the workbook embeds the separator picture
+    job.reference = fit_job.reference
     job.order = [str(p) for p in datasets]
     job_id = uuid.uuid4().hex
     JOBS[job_id] = job
@@ -765,11 +772,99 @@ def injection_settings(raw: dict | None) -> dict:
     }
 
 
+# Arguments that decide how fast a result comes, not what it is: left off the
+# settings sheet. worker_processes in particular stays out of sight of users.
+_NOT_SETTINGS = {"dataset_path", "output_dir", "progress", "threads", "worker_processes"}
+
+
+def _setting_value(value):
+    """A cell can hold a number or text, not infinity or None. The page sends
+    1e30 for "to the end of the run", which charge_regions takes as such."""
+    if isinstance(value, bool) or value is None:
+        return str(value)
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        value = float(value) if isinstance(value, (float, np.floating)) else int(value)
+        return "inf" if isinstance(value, float) and (np.isinf(value) or value >= 1e29) else value
+    return str(value)
+
+
+def _arguments(function, given: dict, prefix: str) -> list[list]:
+    """Every argument the call ran with: what the app passed, and the library
+    default for the rest - those decide the result as much as the ones shown
+    in settings, and a later version may change them."""
+    rows = []
+    for name, parameter in inspect.signature(function).parameters.items():
+        if name in _NOT_SETTINGS:
+            continue
+        if name in given:
+            value = given[name]
+        elif parameter.default is not inspect.Parameter.empty:
+            value = parameter.default
+        else:
+            continue
+        rows.append([f"{prefix}.{name}", _setting_value(value)])
+    return rows
+
+
+def _package_version(name: str) -> str:
+    """Version, plus the commit when pip installed it from git - which is how
+    opentimspy comes in until sum_intensity_in_tof_ranges is released."""
+    try:
+        version = metadata.version(name)
+        direct = metadata.distribution(name).read_text("direct_url.json")
+    except metadata.PackageNotFoundError:
+        return "not installed"
+    if direct:
+        info = json.loads(direct)
+        commit = info.get("vcs_info", {}).get("commit_id")
+        if commit:
+            return f"{version} ({info.get('url', '')} @ {commit[:12]})"
+    return version
+
+
+def _webui_commit() -> str:
+    """The commit the server runs, marked -dirty when it has edits on top."""
+    try:
+        return subprocess.run(
+            ["git", "-C", str(HERE), "describe", "--always", "--dirty", "--abbrev=7"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def settings_rows(job: Job) -> list[list]:
+    """What the run was made with, for whoever has to reproduce it: one
+    key/value pair per row. Keys say which step used the value - fit is the
+    separator fitted on the reference run, tic the split applied to each
+    dataset - so a value the two share appears under both."""
+    settings = dict(job.settings)
+    line = job.fit.line_data["line"] if job.fit is not None else {}
+    rows: list[list] = [
+        ["exported_at", time.strftime("%Y-%m-%d %H:%M:%S %z")],
+        ["reference_dataset", job.reference or "unknown"],
+    ]
+    rows += _arguments(charge_regions.analyse, settings, "fit")
+    rows += _arguments(charge_regions.analyse_line_tic,
+                       {**settings, "intercept": line.get("intercept"),
+                        "slope": line.get("slope")}, "tic")
+    injection = injection_settings(job.injection)
+    rows += [[f"injection.{key}", _setting_value(value)] for key, value in injection.items()]
+    rows += [
+        ["software.tickyticker", _package_version("tickyticker")],
+        ["software.opentimspy", _package_version("opentimspy")],
+        ["software.numpy", _package_version("numpy")],
+        ["software.webui", _webui_commit()],
+    ]
+    return rows
+
+
 def table_xlsx(job: Job) -> bytes:
     """One workbook with the lot: the table on top, the chromatograms under
-    it as real Excel charts, and the numbers they are drawn from on a second
-    sheet. The charts are live - they redraw from the cells, so they zoom,
-    restyle, and follow any edit to the numbers."""
+    it as real Excel charts, the numbers they are drawn from on a second
+    sheet, and what the run was made with on a third. The charts are live -
+    they redraw from the cells, so they zoom, restyle, and follow any edit to
+    the numbers."""
     book = Workbook()
     summary = book.active
     summary.title = "selected"
@@ -896,6 +991,8 @@ def table_xlsx(job: Job) -> bytes:
         chart.series.append(_trace(data, 4, 6, first, last, "above line (Q)"))
         summary.add_chart(chart, f"A{anchor}")
         anchor += 19
+
+    _fill(book.create_sheet("settings"), ["key", "value"], settings_rows(job), {})
 
     buffer = io.BytesIO()
     book.save(buffer)
