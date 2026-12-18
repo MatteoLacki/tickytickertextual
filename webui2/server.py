@@ -55,6 +55,9 @@ SESSION = {"idle_timeout_minutes": 30, "idle_warning_minutes": 5, "max_sessions"
 # Overridden by [injection] in the config, then by the settings dialog. The
 # terminal app kept the same three under [injection] in defaults.toml.
 INJECTION: dict = {}
+# Processes the fit, and opentimspy threads the TIC, run on. Set only in
+# config.toml, never from the page; None keeps the library's default.
+WORKER_PROCESSES: int | None = None
 UI_LABEL = ""
 SESSIONS: dict[str, float] = {}          # session id -> last time it checked in
 SESSIONS_LOCK = threading.Lock()
@@ -242,6 +245,10 @@ def frame_fraction(text: str) -> float | None:
     return done / total if total else None
 
 
+def worker_arguments() -> dict:
+    return {} if WORKER_PROCESSES is None else {"worker_processes": WORKER_PROCESSES}
+
+
 def run_fit_job(job: Job, dataset: Path, settings: dict) -> None:
     def on_progress(text: str) -> None:
         job.message = text
@@ -256,6 +263,7 @@ def run_fit_job(job: Job, dataset: Path, settings: dict) -> None:
             min_intensity=settings["min_intensity"], frame_stride=settings["frame_stride"],
             rt_min=settings["rt_min"], rt_max=settings["rt_max"],
             progress=on_progress,
+            **worker_arguments(),
         )
         job.progress = 1.0
         job.message = f"fitted in {job.fit.runtime_seconds:.1f}s"
@@ -294,6 +302,7 @@ def run_tic_job(
                     frame_stride=settings["frame_stride"],
                     rt_min=settings["rt_min"], rt_max=settings["rt_max"],
                     progress=on_progress,
+                    **worker_arguments(),
                 )
             except Exception as error:
                 job.tics[str(dataset)] = f"{type(error).__name__}: {error}"
@@ -1126,7 +1135,7 @@ def load_config(path: Path) -> dict:
 
 
 def main() -> None:
-    global ROOT, SAVE_ROOT, SESSION, UI_LABEL, INJECTION
+    global ROOT, SAVE_ROOT, SESSION, UI_LABEL, INJECTION, WORKER_PROCESSES
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("working_directory", nargs="?", type=Path,
                         help="the .d store to browse (overrides paths.data)")
@@ -1148,6 +1157,11 @@ def main() -> None:
     }
     UI_LABEL = str(config.get("ui", {}).get("label", ""))
     INJECTION = injection_settings(config.get("injection", {}))
+    workers = config.get("analysis", {}).get("worker_processes")
+    if workers is not None:
+        if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+            raise SystemExit(f"analysis.worker_processes must be a positive integer, not {workers!r}")
+        WORKER_PROCESSES = workers
     data = args.working_directory or Path(paths.get("data", "/mnt/ms/RAW"))
     results = args.results or Path(paths.get("results", "~/tickytickerresults"))
     ROOT = data.expanduser().resolve(strict=True)
@@ -1165,6 +1179,7 @@ def main() -> None:
     print(f"idle     {SESSION['idle_timeout_minutes']:g} min "
           f"(warning {SESSION['idle_warning_minutes']:g} min before), "
           f"{SESSION['max_sessions']} sessions at once")
+    print(f"workers  {WORKER_PROCESSES or 'library default'}")
     uvicorn.run(
         app,
         host=args.host or server.get("host", "0.0.0.0"),

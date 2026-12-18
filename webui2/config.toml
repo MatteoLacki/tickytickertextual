@@ -38,3 +38,9 @@ qc_type = "HeLa"
 # measurement should put there.
 qc_amount_ng = 100.0
 target_amount_ng = 200.0
+
+[analysis]
+# How many processes the fit, and how many threads the TIC, run on. Set here
+# only: the page never shows or changes it. 16 is this machine's physical
+# cores (2 x 8, Xeon Silver 4215R); leave it out for the library's default (12).
+worker_processes = 16
